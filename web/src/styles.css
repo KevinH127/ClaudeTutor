@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfaf8, #1b1c1e);
+  --panel: light-dark(#f2f0eb, #242528);
+  --line: light-dark(#dedad2, #3a3c40);
+  --text: light-dark(#22242a, #e8e6e1);
+  --muted: light-dark(#6a6d75, #a0a2a8);
+  --accent: light-dark(#1f5f8b, #7ab8e0);
+  --on-accent: light-dark(#fff, #10202c);
+  --warn: light-dark(#9a4a12, #f0ab74);
+  --good: light-dark(#2d7049, #7fc79c);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 -apple-system, "Segoe UI", sans-serif; }
+button, textarea, select, input { font: inherit; color: inherit; }
+button { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100vh; }
+.sidebar { background: var(--panel); border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; font-size: 14px; }
+.sidebar h1 { font-size: 17px; margin: 0 0 16px; }
+.sidebar ul, .sidebar ol { list-style: none; margin: 0; padding: 0; }
+.courses > li { margin-bottom: 12px; }
+.sidebar .course, .lessons button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 6px 8px; }
+.sidebar .course { font-weight: 600; font-size: 15px; }
+.sidebar .open { background: var(--bg); }
+.courses .primary { margin: 4px 8px 8px; }
+.concepts { margin: 4px 0 8px 12px !important; }
+.concepts li { display: flex; gap: 8px; padding: 3px 0; color: var(--muted); }
+.concepts .in_progress { color: var(--text); font-weight: 600; }
+.concepts .taught .mark { color: var(--good); }
+.concepts .needs_review .mark { color: var(--warn); font-weight: 700; }
+.mark { width: 14px; flex: none; text-align: center; }
+
+.content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+header { display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+.login { color: var(--muted); font-size: 13px; }
+.problem { color: var(--warn); margin: 8px 20px; font-size: 14px; white-space: pre-line; }
+.sidebar .problem { margin: 4px 8px; }
+.panes { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+.panes > :only-child { grid-column: 1 / -1; }
+.empty { place-self: center; color: var(--muted); }
+
+.lesson { display: flex; flex-direction: column; min-height: 0; }
+.lesson h2 { font-size: 18px; margin: 14px 20px 4px; }
+.chat { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
+.teacher { max-width: 70ch; margin-bottom: 20px; }
+.teacher .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.teacher pre { overflow-x: auto; background: var(--panel); padding: 12px; border-radius: 8px; }
+.student { width: fit-content; max-width: 80%; margin: 0 0 20px auto; padding: 8px 14px; background: var(--panel); border-radius: 12px; white-space: pre-wrap; }
+.thinking { color: var(--muted); font-size: 14px; }
+.controls { padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+.controls textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+.viewer { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; font-size: 14px; }
+.viewer-bar select { min-width: 0; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pager { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager button { margin: 0 6px; padding: 2px 8px; }
+.page { flex: 1; overflow: auto; margin: 0 16px 16px; }
+
+@media (max-width: 1000px) {
+  .app { grid-template-columns: 200px minmax(0, 1fr); }
+  .panes { grid-template-columns: 1fr; grid-template-rows: 1fr 40%; }
+  .viewer { border-left: 0; border-top: 1px solid var(--line); }
+}

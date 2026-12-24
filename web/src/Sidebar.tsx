@@ -1,0 +1,73 @@
+import type { ConceptStatus, CourseSummary, CourseView } from "../../shared/types.ts";
+
+type Props = {
+  courses: CourseSummary[];
+  view: CourseView | null;
+  lessonId: string | null;
+  onOpenCourse: (slug: string) => void;
+  onOpenLesson: (id: string) => void;
+  onAddCourse?: () => void;
+  onAddMaterials?: () => void;
+};
+
+const marks: Record<ConceptStatus, [string, string]> = {
+  not_started: ["○", "Not started"],
+  in_progress: ["▶", "Current"],
+  taught: ["✓", "Taught"],
+  needs_review: ["!", "Needs review"],
+};
+
+export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, onAddCourse, onAddMaterials }: Props) {
+  return (
+    <nav className="sidebar">
+      <h1>ClaudeTutor</h1>
+      <ul className="courses">
+        {courses.map((c) => (
+          <li key={c.slug}>
+            <button className={`course ${c.slug === view?.slug ? "open" : ""}`} onClick={() => onOpenCourse(c.slug)}>
+              {c.name}
+            </button>
+            {c.error && <p className="problem">{c.error}</p>}
+            {c.slug === view?.slug && view.plan && (
+              <>
+                {view.continueLessonId && (
+                  <button className="primary" onClick={() => onOpenLesson(view.continueLessonId!)}>
+                    Continue
+                  </button>
+                )}
+                <ol className="lessons">
+                  {view.plan.lessons.map((l, i) => (
+                    <li key={l.id}>
+                      <button className={l.id === lessonId ? "open" : ""} onClick={() => onOpenLesson(l.id)}>
+                        {i + 1}. {l.title}
+                        {view.progress.lessons[l.id]?.step.kind === "done" && " ✓"}
+                      </button>
+                      {l.id === lessonId && (
+                        <ul className="concepts">
+                          {l.concepts.map((concept, j) => {
+                            const status = view.progress.concepts[concept.id]?.status ?? "not_started";
+                            const [mark, meaning] = marks[status];
+                            return (
+                              <li key={concept.id} className={status}>
+                                <span className="mark" title={meaning} aria-label={meaning}>
+                                  {mark}
+                                </span>
+                                <span>{`${i + 1}.${j + 1} ${concept.title}`}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+            {c.slug === view?.slug && onAddMaterials && <button onClick={onAddMaterials}>Add materials</button>}
+          </li>
+        ))}
+      </ul>
+      {onAddCourse && <button onClick={onAddCourse}>Add course</button>}
+    </nav>
+  );
+}

@@ -71,3 +71,5 @@ export type CourseView = {
   continueLessonId: string | null;
 };
 export type Status = { login: string; poppler: boolean };
+/** `running` is true while a reply is still being written. */
+export type ChatView = { messages: ChatMessage[]; running: boolean };

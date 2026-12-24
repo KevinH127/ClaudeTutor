@@ -37,6 +37,10 @@ export class LessonService {
     private settings: Settings,
   ) {}
 
+  isRunning(slug: string, lessonId: string): boolean {
+    return this.running.has(`${slug}/${lessonId}`);
+  }
+
   async turn(slug: string, lessonId: string, input: TurnInput, emit: (e: TurnEvent) => void): Promise<void> {
     const plan = this.store.readPlan(slug);
     if (!plan?.lessons.some((l) => l.id === lessonId)) throw new NotFoundError("That lesson isn't in the plan.");

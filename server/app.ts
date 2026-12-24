@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import { z } from "zod";
-import type { CourseView, Status, TurnEvent } from "../shared/types.ts";
+import type { ChatView, CourseView, Status, TurnEvent } from "../shared/types.ts";
 import type { AgentRunner } from "./agents/runner.ts";
 import { CourseFileError } from "./course/markdown.ts";
 import { unassignedSlides } from "./course/plan.ts";
@@ -67,7 +67,9 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
   });
 
   app.get("/api/courses/:slug/lessons/:id/chat", (req, res) => {
-    res.json(store.readChat(req.params.slug, req.params.id));
+    const { slug, id } = req.params;
+    const view: ChatView = { messages: store.readChat(slug, id), running: lessons.isRunning(slug, id) };
+    res.json(view);
   });
 
   app.post("/api/courses/:slug/lessons/:id/turn", async (req, res) => {

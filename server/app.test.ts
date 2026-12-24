@@ -42,7 +42,7 @@ test("a turn streams events and saves the chat", async () => {
   const types = res.text.trim().split("\n\n").map((l) => JSON.parse(l.slice("data: ".length)).type);
   expect(types).toEqual(["progress", "text", "end"]);
   const chat = await request(app).get(`/api/courses/${slug}/lessons/l1/chat`);
-  expect(chat.body).toMatchObject([{ role: "teacher", text: "Welcome" }]);
+  expect(chat.body).toMatchObject({ messages: [{ role: "teacher", text: "Welcome" }], running: false });
 });
 
 test("a busy lesson returns 409, and a closed page doesn't stop the reply", async () => {
@@ -52,6 +52,7 @@ test("a busy lesson returns 409, and a closed page doesn't stop the reply", asyn
   const closed = first.then(() => {}, () => {});
   await expect.poll(() => runner.requests.length).toBe(1);
   expect((await request(app).post(turnUrl()).send({ text: "hi" })).status).toBe(409);
+  expect((await request(app).get(`/api/courses/${slug}/lessons/l1/chat`)).body.running).toBe(true);
   first.abort();
   await new Promise((r) => setTimeout(r, 20));
   release();
