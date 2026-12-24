@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { materialUrl } from "./api.ts";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 
@@ -49,15 +50,16 @@ export function PdfViewer({ slug, files, file, page, onChange }: Props) {
         </span>
       </div>
       <div className="page" ref={box}>
-        <Document
-          key={file}
-          file={materialUrl(slug, file)}
-          onLoadSuccess={(pdf) => setCount(pdf.numPages)}
-          error="This PDF couldn't be opened."
-          loading=""
-        >
-          <Page pageNumber={shown} width={width} loading="" />
-        </Document>
+        <ErrorBoundary key={file} fallback="This PDF couldn't be opened. It may have been moved or deleted.">
+          <Document
+            file={materialUrl(slug, file)}
+            onLoadSuccess={(pdf) => setCount(pdf.numPages)}
+            error="This PDF couldn't be opened. It may have been moved or deleted."
+            loading=""
+          >
+            <Page pageNumber={shown} width={width} loading="" />
+          </Document>
+        </ErrorBoundary>
       </div>
     </aside>
   );

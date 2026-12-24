@@ -9,6 +9,7 @@ import type { ChatView, CourseView, FileKind, Status, TurnEvent, Usage } from ".
 import { Reader } from "./agents/reader.ts";
 import type { AgentRunner } from "./agents/runner.ts";
 import { CourseFileError } from "./course/markdown.ts";
+import { homeCourses } from "./course/home.ts";
 import { coursePages, pageCount } from "./course/pdf.ts";
 import { assignIds, planInputSchema, planProblems, unassignedSlides } from "./course/plan.ts";
 import { NotFoundError, type CourseStore } from "./course/store.ts";
@@ -75,6 +76,10 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
 
   app.get("/api/courses", (_req, res) => {
     res.json(store.list());
+  });
+
+  app.get("/api/home", (_req, res) => {
+    res.json(homeCourses(store));
   });
 
   app.post("/api/courses", (req, res) => {

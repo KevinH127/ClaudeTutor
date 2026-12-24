@@ -3,6 +3,8 @@ import { continueLessonId } from "../../shared/lesson.ts";
 import type { CourseSummary, CourseView, Progress, Status } from "../../shared/types.ts";
 import { deleteCourse, getCourse, getCourses, getStatus } from "./api.ts";
 import { AddCourse } from "./AddCourse.tsx";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
+import { Home } from "./Home.tsx";
 import { LessonView } from "./LessonView.tsx";
 import { PlanReview } from "./PlanReview.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -14,7 +16,7 @@ export function App() {
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [view, setView] = useState<CourseView | null>(null);
   const [lessonId, setLessonId] = useState<string | null>(null);
-  const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
+  const [screen, setScreen] = useState<"home" | "lesson" | "add" | "review">("home");
   /** The concept last picked in the sidebar. `n` tells two clicks on the same one apart. */
   const [look, setLook] = useState<{ conceptId: string; n: number } | null>(null);
   /** The course whose approved plan has been edited since it was loaded. */
@@ -31,13 +33,15 @@ export function App() {
 
   // Opening a review again would drop edits that are still being saved.
   const reviewing = screen === "review" && view !== null && (!view.draft || view.draft.state === "ready");
-  const openCourse = (slug: string) => {
+  /** Opens a course where it was left, or at a given lesson and concept. */
+  const openCourse = (slug: string, lesson?: string, conceptId?: string) => {
     setLook(null);
     setError(null);
     setEdited(null);
     getCourse(slug).then((v) => {
       setView(v);
-      setLessonId(v.continueLessonId ?? v.plan?.lessons[0]?.id ?? null);
+      setLessonId(lesson ?? v.continueLessonId ?? v.plan?.lessons[0]?.id ?? null);
+      if (conceptId) setLook({ conceptId, n: 1 });
       setScreen(v.plan ? "lesson" : v.draft?.state === "empty" ? "add" : "review");
     }, report);
   };
@@ -77,17 +81,24 @@ export function App() {
       setScreen("review");
     }, report);
   };
+  const goHome = () => {
+    setView(null);
+    setLessonId(null);
+    setLook(null);
+    setError(null);
+    setScreen("home");
+  };
+  const addCourse = () => {
+    setView(null);
+    setLessonId(null);
+    setScreen("add");
+  };
   const removeCourse = async (c: CourseSummary) => {
     if (!window.confirm(`Delete ${c.name}? Its files, plan, progress and lesson chats will be moved to the Trash.`)) return;
     setError(null);
     try {
       await deleteCourse(c.slug);
-      if (c.slug === slug) {
-        setView(null);
-        setLessonId(null);
-        setLook(null);
-        setScreen("lesson");
-      }
+      if (c.slug === slug) goHome();
       setCourses(await getCourses());
     } catch (e) {
       report(e);
@@ -132,10 +143,7 @@ export function App() {
         onLookEnd={endLook}
       />
     );
-  else
-    main = (
-      <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>
-    );
+  else main = <Home courses={courses} onOpen={openCourse} onAddCourse={addCourse} />;
 
   return (
     <div className={listOpen ? "app" : "app list-closed"}>
@@ -149,11 +157,7 @@ export function App() {
           }}
           onOpenLesson={openLesson}
           onOpenConcept={(conceptId) => setLook((l) => ({ conceptId, n: (l?.n ?? 0) + 1 }))}
-          onAddCourse={() => {
-            setView(null);
-            setLessonId(null);
-            setScreen("add");
-          }}
+          onAddCourse={addCourse}
           onMaterials={() => setScreen("add")}
           onDeleteCourse={removeCourse}
           onReview={reopenReview}
@@ -172,6 +176,11 @@ export function App() {
           >
             ☰
           </button>
+          {screen !== "home" && (
+            <button className="toggle home-button" onClick={goHome}>
+              Home
+            </button>
+          )}
           <span className="course-name">{view?.name}</span>
           <span className="login">{status?.login}</span>
         </header>
@@ -182,7 +191,14 @@ export function App() {
           <p className="problem">Poppler isn't installed, so Claude can't read PDFs. Run: brew install poppler</p>
         )}
         {error && <p className="problem">{error}</p>}
-        <div className="panes">{main}</div>
+        <div className="panes">
+          <ErrorBoundary
+            key={`${slug}/${screen}/${lessonId}`}
+            fallback={<p className="problem">Something on this page broke. Refresh to try again. Your progress is saved.</p>}
+          >
+            {main}
+          </ErrorBoundary>
+        </div>
       </div>
     </div>
   );

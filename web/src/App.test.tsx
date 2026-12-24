@@ -35,6 +35,12 @@ beforeEach(() => {
   vi.mocked(api.getUsage).mockResolvedValue({ fiveHour: { percent: 44, resetsAt: null }, week: null });
   vi.mocked(api.getCourses).mockResolvedValue(["A", "B"].map((slug) => ({ slug, name: slug, error: null })));
   vi.mocked(api.getCourse).mockImplementation(async (slug) => courses[slug]!);
+  vi.mocked(api.getHome).mockImplementation(async () =>
+    ["A", "B"].map((slug) => ({
+      slug, name: slug, about: "", error: null, draft: null, covered: 1, concepts: 3, lastStudied: "1", exams: [],
+      next: { lessonId: "l1", number: 1, title: "Eigenvalues", started: true, concept: null },
+      review: slug === "A" ? [{ lessonId: "l1", conceptId: "c1", title: "1.1 What an eigenvector is" }] : [],
+    })));
   vi.mocked(api.getSideChat).mockResolvedValue({ messages: [], running: false });
   vi.mocked(api.getChat).mockImplementation(async (slug) => ({ messages: slug === "A" ? messages : [], running: false }));
 });
@@ -291,7 +297,7 @@ test("deleting the open course asks first, then closes it", async () => {
   vi.mocked(api.getCourses).mockResolvedValue([{ slug: "B", name: "B", error: null }]);
   await open("Delete A");
   expect(api.deleteCourse).toHaveBeenCalledWith("A");
-  expect(await screen.findByText("Choose a course to start studying.")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Your courses" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "A" })).toBeNull();
 });
 
@@ -382,4 +388,27 @@ test("deleting another course leaves the open one alone", async () => {
   await open("Delete B");
   expect(api.deleteCourse).toHaveBeenCalledWith("B");
   expect(screen.getByText("Welcome")).toBeInTheDocument();
+});
+
+test("the app opens on the home page, and Home comes back to it", async () => {
+  render(<App />);
+  await open("Open A");
+  await screen.findByText("Welcome");
+  expect(screen.queryByRole("heading", { name: "Your courses" })).toBeNull();
+  await open("Home");
+  expect(await screen.findByRole("heading", { name: "Your courses" })).toBeInTheDocument();
+  expect(screen.queryByText("Welcome")).toBeNull();
+  // Also with the course list closed.
+  await open("Open A");
+  await screen.findByText("Welcome");
+  await open("Hide course list");
+  await open("Home");
+  expect(await screen.findByRole("heading", { name: "Your courses" })).toBeInTheDocument();
+});
+
+test("reviewing from the home page goes straight to that concept", async () => {
+  courses.A = course("A", secondConcept());
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: /1\.1 What an eigenvector is/ }));
+  expect(await screen.findByText("Looking back at 1.1")).toBeInTheDocument();
 });

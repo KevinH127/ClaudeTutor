@@ -60,8 +60,7 @@ header { display: flex; align-items: center; gap: 12px; padding: 8px 20px 8px 12
 .problem { color: var(--warn); margin: 8px 20px; font-size: 14px; white-space: pre-line; }
 .sidebar .problem { margin: 4px 8px; }
 .panes { flex: 1; display: grid; grid-template-columns: var(--chat, 55%) 7px minmax(0, 1fr); min-height: 0; }
-.panes > :only-child { grid-column: 1 / -1; }
-.empty { place-self: center; color: var(--muted); }
+.panes > :only-child { grid-area: 1 / 1 / -1 / -1; }
 
 /* Keeps the lesson in a centered column when there is a lot of room. */
 .lesson { --side: max(20px, calc((100% - 860px) / 2)); display: flex; flex-direction: column; min-height: 0; }
@@ -188,6 +187,42 @@ header { display: flex; align-items: center; gap: 12px; padding: 8px 20px 8px 12
 .uncovered { margin-top: 20px; color: var(--muted); }
 .review .approve { position: sticky; bottom: -20px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); margin-top: 16px; }
 .approve .problem { flex: 1; margin: 0; }
+
+.home-button { border-color: var(--line); padding: 3px 12px; font-size: 14px; }
+.home { --edge: max(24px, calc((100% - 980px) / 2)); overflow-y: auto; padding: 26px var(--edge) 40px; }
+.home h2 { font-size: 20px; margin: 0 0 14px; }
+.home h3 { font-size: 16px; margin: 0 0 8px; }
+.home small { color: var(--muted); font-size: 13px; }
+.home ul { list-style: none; margin: 0; padding: 0; }
+.how { padding-left: 20px; margin: 0 0 18px; }
+.how li { margin: 6px 0; }
+.course-icon { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 13px; color: #fff; }
+.course-icon svg { width: 30px; height: 30px; }
+.resume { display: flex; align-items: center; gap: 16px; margin-bottom: 30px; padding: 18px 20px; border: 1px solid var(--mine-line); border-radius: 14px; background: var(--mine); }
+.resume div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.resume strong { font-size: 18px; }
+.resume span:not(.course-icon) { font-size: 14px; }
+.resume button { flex: none; padding: 9px 22px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-bottom: 30px; }
+.card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-height: 172px; padding: 16px; border-radius: 14px; background: var(--card); text-align: left; }
+.card strong { flex: 1; margin-top: 4px; overflow-wrap: anywhere; }
+.card .meter { display: block; width: 100%; margin: 0; }
+.card .meter span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.card .news { color: var(--accent); font-weight: 600; }
+.card .warn { color: var(--warn); font-weight: 600; }
+.add-card { align-items: center; justify-content: center; border-style: dashed; background: none; color: var(--muted); }
+.add-card span { font-size: 30px; line-height: 1; }
+.home-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: start; }
+.home-lists section { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--card); }
+.home-lists li + li { border-top: 1px solid var(--line); }
+.home-lists li button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 8px 4px; border: 0; background: none; text-align: left; font-size: 15px; }
+.home-lists li button:hover span { color: var(--accent); text-decoration: underline; }
+.home-lists li button span { flex: 1; min-width: 0; }
+.home-lists .mark { color: var(--warn); }
+.exam { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px; font-size: 15px; }
+.exam small { display: block; }
+.exam b { font-size: 14px; white-space: nowrap; }
+.exam .soon { color: var(--warn); }
 
 .divider { cursor: col-resize; background: var(--panel); border-left: 1px solid var(--line); touch-action: none; }
 .divider:hover, .divider:focus-visible { background: var(--accent); }

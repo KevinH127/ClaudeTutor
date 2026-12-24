@@ -92,6 +92,22 @@ export type TurnEvent =
   | { type: "error"; reason: FailReason; message: string }
   | { type: "end" };
 export type CourseSummary = { slug: string; name: string; error: string | null };
+/** A course as shown on the home page. */
+export type HomeCourse = CourseSummary & {
+  /** Its name and description, for choosing an icon. */
+  about: string;
+  /** A plan being made or waiting to be approved. */
+  draft: Draft["state"] | null;
+  /** How many concepts have been taught, out of all of them. */
+  covered: number;
+  concepts: number;
+  /** When a message was last sent or answered. */
+  lastStudied: string | null;
+  /** The lesson to continue. `concept` is the one being taught there. */
+  next: { lessonId: string; number: number; title: string; started: boolean; concept: string | null } | null;
+  review: { lessonId: string; conceptId: string; title: string }[];
+  exams: Exam[];
+};
 export type CourseView = {
   slug: string;
   name: string;

@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -176,6 +177,16 @@ export class CourseStore {
     const path = join(this.dir(slug), "draft.json");
     if (d) writeFileSafely(path, JSON.stringify({ ...d, rev: randomUUID() }, null, 2));
     else rmSync(path, { force: true });
+  }
+
+  /** When any lesson's chat last changed. */
+  lastStudied(slug: string): Date | null {
+    const dir = join(this.dir(slug), "sessions");
+    if (!existsSync(dir)) return null;
+    const times = readdirSync(dir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .map((f) => statSync(join(dir, f)).mtimeMs);
+    return times.length ? new Date(Math.max(...times)) : null;
   }
 
   /** `chat` is "jsonl" for the lesson itself, or "side.jsonl" for its side chat. */
