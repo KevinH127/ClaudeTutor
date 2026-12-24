@@ -5,7 +5,7 @@ import express, { type ErrorRequestHandler, type RequestHandler } from "express"
 import multer from "multer";
 import { z } from "zod";
 import { continueLessonId } from "../shared/lesson.ts";
-import type { ChatView, CourseView, FileKind, Status, TurnEvent } from "../shared/types.ts";
+import type { ChatView, CourseView, FileKind, Status, TurnEvent, Usage } from "../shared/types.ts";
 import { Reader } from "./agents/reader.ts";
 import type { AgentRunner } from "./agents/runner.ts";
 import { CourseFileError } from "./course/markdown.ts";
@@ -22,6 +22,7 @@ export type AppDeps = {
   runner: AgentRunner;
   settings: Settings;
   status: () => Promise<Status>;
+  usage: () => Promise<Usage | null>;
 };
 
 class BadRequest extends Error {}
@@ -49,7 +50,7 @@ const turnInput = z.union([
   z.strictObject({ action: z.enum(["advance", "skip"]), at: z.string().optional() }),
 ]);
 
-export function createApp({ store, runner, settings, status }: AppDeps): express.Express {
+export function createApp({ store, runner, settings, status, usage }: AppDeps): express.Express {
   const app = express();
   const lessons = new LessonService(store, runner, settings);
   const reader = new Reader(store, runner, settings);
@@ -58,6 +59,10 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
 
   app.get("/api/status", async (_req, res) => {
     res.json(await status());
+  });
+
+  app.get("/api/usage", async (_req, res) => {
+    res.json(await usage());
   });
 
   app.get("/api/courses", (_req, res) => {

@@ -4,9 +4,10 @@ import {
   query,
   type Options,
   type SdkMcpToolDefinition,
+  type Query,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { FailReason } from "../../shared/types.ts";
+import type { FailReason, Usage } from "../../shared/types.ts";
 import type { Effort, Settings } from "../settings.ts";
 import { checkToolCall } from "./guard.ts";
 
@@ -141,8 +142,8 @@ export function createSdkRunner(settings: Settings): AgentRunner {
   };
 }
 
-/** A short description of the login in use, without sending Claude anything. */
-export async function loginLabel(settings: Settings): Promise<string> {
+/** Asks Claude Code something about the account, without sending Claude a message. */
+async function askAccount<T>(settings: Settings, ask: (q: Query) => Promise<T>): Promise<T> {
   let finish = () => {};
   const done = new Promise<void>((r) => (finish = r));
   async function* noMessages(): AsyncGenerator<SDKUserMessage> {
@@ -153,14 +154,42 @@ export async function loginLabel(settings: Settings): Promise<string> {
     options: { tools: [], settingSources: [], strictMcpConfig: true, env: agentEnv(settings.auth, process.env) },
   });
   try {
-    const info = await q.accountInfo();
-    if (info.subscriptionType) return `Claude plan (${info.subscriptionType})`;
-    if (info.apiKeySource && info.apiKeySource !== "none") return "API key (billed per use)";
-    return "Not logged in";
-  } catch {
-    return "Not logged in";
+    return await ask(q);
   } finally {
     finish();
     q.close();
+  }
+}
+
+/** A short description of the login in use. */
+export async function loginLabel(settings: Settings): Promise<string> {
+  try {
+    const info = await askAccount(settings, (q) => q.accountInfo());
+    if (info.subscriptionType) return `Claude plan (${info.subscriptionType})`;
+    if (info.apiKeySource && info.apiKeySource !== "none") return "API key (billed per use)";
+  } catch {
+    // Treated as not logged in.
+  }
+  return "Not logged in";
+}
+
+type Window = { utilization: number | null; resets_at: string | null } | null;
+export function usageFrom(limits: { five_hour?: Window; seven_day?: Window } | null): Usage {
+  const limit = (w: Window | undefined) =>
+    typeof w?.utilization === "number" ? { percent: w.utilization, resetsAt: w.resets_at ?? null } : null;
+  return { fiveHour: limit(limits?.five_hour), week: limit(limits?.seven_day) };
+}
+
+/** Plan usage, or null when paying per use, where plan limits don't apply. */
+export async function planUsage(settings: Settings): Promise<Usage | null> {
+  if (settings.auth !== "plan") return null;
+  try {
+    // The SDK calls this experimental. If it changes, the app only loses its usage bars.
+    const usage = await askAccount(settings, (q) =>
+      q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+    );
+    return usageFrom(usage.rate_limits);
+  } catch {
+    return usageFrom(null);
   }
 }

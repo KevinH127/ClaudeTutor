@@ -26,12 +26,14 @@ beforeEach(() => {
     writeFileSync(join(store.dir(slug), "materials/slides", f), makePdf([["Hello"]]));
   runner = new FakeRunner();
   const status = async () => ({ login: "Claude plan (max)", poppler: true });
-  app = createApp({ store, runner, settings: loadSettings(), status });
+  const usage = async () => ({ fiveHour: { percent: 44, resetsAt: null }, week: null });
+  app = createApp({ store, runner, settings: loadSettings(), status, usage });
 });
 const turnUrl = () => `/api/courses/${slug}/lessons/l1/turn`;
 
 test("shows status, courses and a course", async () => {
   expect((await request(app).get("/api/status")).body.login).toBe("Claude plan (max)");
+  expect((await request(app).get("/api/usage")).body).toEqual({ fiveHour: { percent: 44, resetsAt: null }, week: null });
   expect((await request(app).get("/api/courses")).body).toEqual([{ slug, name: "Linear Algebra", error: null }]);
   const { body } = await request(app).get(`/api/courses/${slug}`);
   expect(body).toMatchObject({ slug, name: "Linear Algebra", draft: null, continueLessonId: "l1" });

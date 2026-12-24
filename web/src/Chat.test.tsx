@@ -44,3 +44,15 @@ test("photos the student sent are shown", () => {
   render(<Chat messages={[{ role: "user", text: "", at: "1", images: ["a.jpg"] }]} photoUrl={(n) => `/p/${n}`} streaming={null} />);
   expect(screen.getByRole("img", { name: "Your photo" })).toHaveAttribute("src", "/p/a.jpg");
 });
+
+test("every message is its own labelled block, even two from the tutor in a row", () => {
+  render(<Chat messages={[...teacher("One"), ...teacher("Two"), { role: "user", text: "Hi", at: "2" }]} photoUrl={String} streaming={null} />);
+  const blocks = screen.getAllByRole("article");
+  expect(blocks.map((b) => b.getAttribute("aria-label"))).toEqual(["Tutor", "Tutor", "You"]);
+  expect(blocks[0]).not.toHaveTextContent("Two");
+});
+
+test("a message that asks an exam question is marked as one", () => {
+  render(<Chat messages={[...teacher("Hello"), ...teacher("Here:\n\nFind  $k$.\n\nGood luck")]} questions={["Find $k$."]} photoUrl={String} streaming={null} />);
+  expect(screen.getAllByRole("article").map((b) => b.getAttribute("aria-label"))).toEqual(["Tutor", "Exam question"]);
+});

@@ -1,4 +1,4 @@
-import type { ChatView, CourseSummary, CourseView, FileKind, PlanInput, Status, TurnEvent, TurnInput } from "../../shared/types.ts";
+import type { ChatView, CourseSummary, CourseView, FileKind, PlanInput, Status, TurnEvent, TurnInput, Usage } from "../../shared/types.ts";
 
 async function check(res: Response): Promise<Response> {
   if (res.ok) return res;
@@ -22,6 +22,7 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export const getStatus = () => get<Status>("/api/status");
+export const getUsage = () => get<Usage | null>("/api/usage");
 export const getCourses = () => get<CourseSummary[]>("/api/courses");
 export const getCourse = (slug: string) => get<CourseView>(`/api/courses/${slug}`);
 export const getChat = (slug: string, lessonId: string) =>

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ConceptStatus, CourseSummary, CourseView } from "../../shared/types.ts";
 
 type Props = {
@@ -9,6 +10,7 @@ type Props = {
   onAddCourse?: () => void;
   onAddMaterials?: () => void;
   onReview?: () => void;
+  footer?: ReactNode;
 };
 
 const marks: Record<ConceptStatus, [string, string]> = {
@@ -20,9 +22,10 @@ const marks: Record<ConceptStatus, [string, string]> = {
 
 const reviewLabel = { reading: "Reading your files…", ready: "Review new plan", failed: "Reading didn't finish" };
 
-export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, onAddCourse, onAddMaterials, onReview }: Props) {
+export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, onAddCourse, onAddMaterials, onReview, footer }: Props) {
   return (
     <nav className="sidebar">
+      <div className="sidebar-main">
       <h1>ClaudeTutor</h1>
       <ul className="courses">
         {courses.map((c) => (
@@ -71,11 +74,13 @@ export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, o
                 {reviewLabel[view.draft.state]}
               </button>
             )}
-            {c.slug === view?.slug && onAddMaterials && <button onClick={onAddMaterials}>Add materials</button>}
+            {c.slug === view?.slug && onAddMaterials && <button className="add-materials" onClick={onAddMaterials}>Add materials</button>}
           </li>
         ))}
       </ul>
-      {onAddCourse && <button onClick={onAddCourse}>Add course</button>}
+      {onAddCourse && <button className="add-course" onClick={onAddCourse}>Add course</button>}
+      </div>
+      {footer}
     </nav>
   );
 }

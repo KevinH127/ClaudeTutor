@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createSdkRunner, loginLabel } from "./agents/runner.ts";
+import { createSdkRunner, loginLabel, planUsage } from "./agents/runner.ts";
 import { createApp } from "./app.ts";
 import { CourseStore } from "./course/store.ts";
 import { loadSettings } from "./settings.ts";
@@ -16,7 +16,7 @@ const status = async () => ({
   ),
 });
 
-createApp({ store: new CourseStore("courses"), runner: createSdkRunner(settings), settings, status }).listen(
+createApp({ store: new CourseStore("courses"), runner: createSdkRunner(settings), settings, status, usage: () => planUsage(settings) }).listen(
   settings.port,
   "127.0.0.1",
   (e?: Error) => {

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChatMessage, CourseView, Progress, TurnInput } from "../../shared/types.ts";
 import { getChat, NotSentError, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
 import { Chat } from "./Chat.tsx";
+import { Divider } from "./Divider.tsx";
+import { LessonProgress } from "./LessonProgress.tsx";
 import { Controls } from "./Controls.tsx";
 import { PdfViewer } from "./PdfViewer.tsx";
 
@@ -12,10 +14,12 @@ type Props = {
   onOpenLesson: (id: string) => void;
   /** Reloads the course from disk. */
   onRefresh: () => void;
+  /** Called when a reply has finished. */
+  onReplied: () => void;
 };
 
 /** One lesson. Rendered with a key, so each lesson gets a fresh copy. */
-export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh }: Props) {
+export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh, onReplied }: Props) {
   const plan = view.plan!;
   const lesson = plan.lessons.find((l) => l.id === lessonId)!;
   const files = [...lesson.slides, ...new Set(lesson.textbook.map((t) => t.file))];
@@ -105,12 +109,16 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
       }
       if (reply.trim()) add("teacher", reply.trim(), cut && !moved ? { cut } : {});
       setStreaming(null);
+      onReplied();
       return true;
     },
-    [view.slug, lessonId, onProgress, onRefresh],
+    [view.slug, lessonId, onProgress, onRefresh, onReplied],
   );
 
   const photo = (name: string) => photoUrl(view.slug, lessonId, name);
+  const step = view.progress.lessons[lessonId]?.step;
+  const questions = view.progress.results.filter((r) => r.lessonId === lessonId).map((r) => r.question);
+  if (step && "question" in step && step.question) questions.push(step.question);
   const running = streaming !== null;
   const started = view.progress.lessons[lessonId] !== undefined;
   const unanswered = loaded && started && !running && (messages.at(-1)?.role !== "teacher" || messages.at(-1)?.cut === true);
@@ -121,7 +129,8 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
         <h2>
           Lesson {plan.lessons.indexOf(lesson) + 1}: {lesson.title}
         </h2>
-        <Chat messages={messages} streaming={streaming} photoUrl={photo} />
+        <LessonProgress lesson={lesson} progress={view.progress} />
+        <Chat messages={messages} questions={questions} streaming={streaming} photoUrl={photo} />
         {error && (
           <div className="problem" role="alert">
             {error} {started && canRetry && <button onClick={() => send({ action: "retry" })}>Try again</button>}
@@ -139,6 +148,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           photoUrl={photo}
         />
       </main>
+      {place.file && <Divider />}
       {place.file && (
         <PdfViewer
           slug={view.slug}

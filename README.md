@@ -16,7 +16,7 @@ Run this once in a terminal, from this folder:
 node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude auth login
 ```
 
-Usage counts toward your Claude plan's limits. For personal use only: Anthropic doesn't allow apps made for other people to use a Claude plan login.
+Usage counts toward your Claude plan's limits. The bars at the bottom left show how much of the 5-hour and weekly limits is used. For personal use only: Anthropic doesn't allow apps made for other people to use a Claude plan login.
 
 To pay per use with an API key instead, change `auth` to `"api-key"` in `settings.json` and set `ANTHROPIC_API_KEY` before starting the app.
 

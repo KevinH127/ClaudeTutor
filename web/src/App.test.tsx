@@ -31,6 +31,7 @@ beforeEach(() => {
   courses = { A: course("A", progressAt({ kind: "teaching", conceptId: "c1" })), B: course("B", progressAt(null)) };
   messages = [{ role: "teacher", text: "Welcome", at: "1" }];
   vi.mocked(api.getStatus).mockResolvedValue({ login: "Claude plan", poppler: true });
+  vi.mocked(api.getUsage).mockResolvedValue({ fiveHour: { percent: 44, resetsAt: null }, week: null });
   vi.mocked(api.getCourses).mockResolvedValue(["A", "B"].map((slug) => ({ slug, name: slug, error: null })));
   vi.mocked(api.getCourse).mockImplementation(async (slug) => courses[slug]!);
   vi.mocked(api.getChat).mockImplementation(async (slug) => ({ messages: slug === "A" ? messages : [], running: false }));
@@ -146,4 +147,37 @@ test("a cut reply that asked a new question leaves that question open", async ()
   await screen.findByText("Welcome");
   await userEvent.type(screen.getByRole("textbox"), "answer{Enter}");
   expect(await screen.findByRole("button", { name: "Skip question" })).toBeInTheDocument();
+});
+
+test("usage is shown, and checked again after each reply", async () => {
+  vi.mocked(api.sendTurn).mockResolvedValue(undefined);
+  render(<App />);
+  expect(await screen.findByRole("meter", { name: "5-hour limit" })).toHaveAttribute("aria-valuenow", "44");
+  await open("A");
+  await screen.findByText("Welcome");
+  vi.mocked(api.getUsage).mockResolvedValue({ fiveHour: { percent: 46, resetsAt: null }, week: null });
+  await open("I'm ready for the question");
+  await expect.poll(() => screen.getByRole("meter", { name: "5-hour limit" }).getAttribute("aria-valuenow")).toBe("46");
+});
+
+test("the lesson shows how far along it is", async () => {
+  render(<App />);
+  await open("A");
+  expect(await screen.findByText("Concept 1 of 2 · Learning")).toBeInTheDocument();
+});
+
+test("the divider between chat and slides can be moved with the keyboard, and stays there", async () => {
+  courses.A!.plan!.lessons[0]!.slides = ["slides/lecture1.pdf"];
+  render(<App />);
+  await open("A");
+  const divider = await screen.findByRole("separator");
+  const before = Number(divider.getAttribute("aria-valuenow"));
+  divider.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(Number(divider.getAttribute("aria-valuenow"))).toBeGreaterThan(before);
+  const moved = divider.getAttribute("aria-valuenow");
+  cleanup();
+  render(<App />);
+  await open("A");
+  expect(await screen.findByRole("separator")).toHaveAttribute("aria-valuenow", moved);
 });

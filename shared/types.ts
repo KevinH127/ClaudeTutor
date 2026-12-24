@@ -95,3 +95,7 @@ export type LessonInput = Omit<Lesson, "id" | "concepts"> & { id: string | null;
 export type PlanInput = Omit<Plan, "lessons"> & { lessons: LessonInput[] };
 export type FileKind = "syllabus" | "slides" | "textbook";
 export type Materials = { syllabus: boolean; slides: string[]; textbook: string[] };
+
+export type UsageLimit = { percent: number; resetsAt: string | null };
+/** How much of the Claude plan is used. A limit is null when Claude doesn't report it. */
+export type Usage = { fiveHour: UsageLimit | null; week: UsageLimit | null };

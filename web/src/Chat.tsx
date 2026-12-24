@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type ReactElement } from "react";
+import { memo, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -24,7 +24,7 @@ const finished = drawings(false);
 const inProgress = drawings(true);
 
 const TeacherText = memo(({ text, drafting = false }: { text: string; drafting?: boolean }) => (
-  <div className="teacher">
+  <div className="text">
     <Markdown
       remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
       rehypePlugins={[rehypeKatex]}
@@ -35,52 +35,97 @@ const TeacherText = memo(({ text, drafting = false }: { text: string; drafting?:
   </div>
 ));
 
-/** `streaming` is the reply being written now, or null when there is none. */
-export function Chat({
-  messages,
-  streaming,
-  photoUrl,
-}: {
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function Block({ who, at, className, children }: { who: string; at?: string; className: string; children: ReactNode }) {
+  const time = at ? new Date(at) : null;
+  return (
+    <article className={`message ${className}`} aria-label={who}>
+      <div className="message-top">
+        <strong>{who}</strong>
+        {time && !Number.isNaN(time.getTime()) && (
+          <time dateTime={at}>{time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+        )}
+      </div>
+      {children}
+    </article>
+  );
+}
+
+type Props = {
   messages: ChatMessage[];
+  /** Exam questions asked in this lesson, so the messages asking them stand out. */
+  questions?: string[];
+  /** The reply being written now, or null when there is none. */
   streaming: string | null;
   photoUrl: (name: string) => string;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
+};
 
+export function Chat({ messages, questions = [], streaming, photoUrl }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [behind, setBehind] = useState(false);
+  const asks = (text: string) => questions.some((q) => plain(text).includes(plain(q)));
+  const look = (text: string) =>
+    asks(text) ? { who: "Exam question", className: "teacher asks" } : { who: "Tutor", className: "teacher" };
+
+  const measure = () => {
+    const b = box.current!;
+    setBehind(b.scrollHeight - b.scrollTop - b.clientHeight > 80);
+  };
+  const busy = streaming !== null;
   useEffect(() => {
-    if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+    if (busy) following.current = true;
+  }, [busy]);
+  // Follows new messages, but stops at the top of a long one so it can be read from its start.
+  useEffect(() => {
+    const b = box.current!;
+    const last = b.querySelector<HTMLElement>(".message:last-of-type");
+    if (following.current && last) b.scrollTop = Math.min(b.scrollHeight - b.clientHeight, last.offsetTop - 12);
+    measure();
   }, [messages, streaming]);
 
   return (
-    <div
-      className="chat"
-      ref={box}
-      onScroll={({ currentTarget: b }) => {
-        atBottom.current = b.scrollHeight - b.scrollTop - b.clientHeight < 60;
-      }}
-    >
-      {messages.map((m, i) =>
-        m.role === "teacher" ? (
-          <TeacherText key={i} text={m.text} />
-        ) : (
-          <div key={i} className="student">
-            {m.images?.map((name) => (
-              <a key={name} href={photoUrl(name)} target="_blank">
-                <img alt="Your photo" src={photoUrl(name)} />
-              </a>
-            ))}
-            {m.text}
-          </div>
-        ),
-      )}
-      {streaming !== null && (
-        <>
-          {streaming && <TeacherText text={streaming} drafting />}
+    <div className="chat-area">
+      <div
+        className="chat"
+        ref={box}
+        // Scrolling by hand stops the following until the next message is sent.
+        onWheel={() => (following.current = false)}
+        onTouchMove={() => (following.current = false)}
+        onScroll={measure}
+      >
+        {messages.map((m, i) =>
+          m.role === "teacher" ? (
+            <Block key={i} at={m.at} {...look(m.text)}>
+              <TeacherText text={m.text} />
+            </Block>
+          ) : (
+            <Block key={i} who="You" at={m.at} className="student">
+              {m.images?.map((name) => (
+                <a key={name} href={photoUrl(name)} target="_blank">
+                  <img alt="Your photo" src={photoUrl(name)} />
+                </a>
+              ))}
+              {m.text && <p>{m.text}</p>}
+            </Block>
+          ),
+        )}
+        {streaming && (
+          <Block {...look(streaming)}>
+            <TeacherText text={streaming} drafting />
+          </Block>
+        )}
+        {streaming !== null && (
           <div className="thinking" role="status">
             Claude is {streaming ? "writing" : "thinking"}…
           </div>
-        </>
+        )}
+      </div>
+      {behind && (
+        <button className="latest" aria-label="Go to the latest message" title="Go to the latest message" onClick={() => box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: "smooth" })}>
+          ↓
+        </button>
       )}
     </div>
   );

@@ -6,6 +6,7 @@ import { AddCourse } from "./AddCourse.tsx";
 import { LessonView } from "./LessonView.tsx";
 import { PlanReview } from "./PlanReview.tsx";
 import { Sidebar } from "./Sidebar.tsx";
+import { UsageBars } from "./UsageBars.tsx";
 
 export function App() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -13,6 +14,7 @@ export function App() {
   const [view, setView] = useState<CourseView | null>(null);
   const [lessonId, setLessonId] = useState<string | null>(null);
   const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
+  const [replies, setReplies] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const report = (e: unknown) => setError((e as Error).message);
 
@@ -43,6 +45,8 @@ export function App() {
       ),
     [slug],
   );
+
+  const countReply = useCallback(() => setReplies((n) => n + 1), []);
 
   const reading = view?.draft?.state === "reading";
   useEffect(() => {
@@ -86,6 +90,7 @@ export function App() {
         onProgress={onProgress}
         onOpenLesson={openLesson}
         onRefresh={refresh}
+        onReplied={countReply}
       />
     );
   else main = <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>;
@@ -107,6 +112,7 @@ export function App() {
         }}
         onAddMaterials={() => setScreen("add")}
         onReview={reopenReview}
+        footer={<UsageBars checks={replies} />}
       />
       <div className="content">
         <header>
