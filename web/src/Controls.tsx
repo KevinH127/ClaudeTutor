@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { currentStep, stepKey } from "../../shared/lesson.ts";
+import { hasProblems, practiceKind } from "../../shared/practice.ts";
 import type { Plan, Progress, TurnInput } from "../../shared/types.ts";
 
 const MAX_PHOTOS = 5;
@@ -41,14 +42,24 @@ function stepButton({
       if (record.review) return null; // The bar has its own button for this.
       return { label: "I'm ready for the question", input: { action: "advance", at } };
     case "concept_question":
-    case "lesson_question":
-      return step.question === null ? resume : { label: "Skip question", input: { action: "skip", at } };
+    case "lesson_question": {
+      const concept = "conceptId" in step && lesson.concepts.find((c) => c.id === step.conceptId);
+      const kind = concept ? practiceKind(concept) : null;
+      const what = kind === "build" ? "task" : (kind ?? "question");
+      return step.question === null ? resume : { label: `Skip ${what}`, input: { action: "skip", at } };
+    }
     case "concept_done": {
       if (record.review) return null;
-      const more = lesson.concepts.some((c) =>
+      const next = lesson.concepts.find((c) =>
         ["not_started", "in_progress"].includes(progress.concepts[c.id]?.status ?? "not_started"),
       );
-      return { label: more ? "Next concept" : "Lesson questions", input: { action: "advance", at } };
+      const kind = next && practiceKind(next);
+      const label = next
+        ? `Next ${kind === "build" ? "task" : (kind ?? "concept")}`
+        : hasProblems(lesson)
+          ? "Finish lesson"
+          : "Lesson questions";
+      return { label, input: { action: "advance", at } };
     }
     case "summary":
       return resume;

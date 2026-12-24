@@ -51,7 +51,7 @@ export function teacherTools(ctx: TurnContext): SdkMcpToolDefinition<any>[] {
     ),
     tool(
       "ask_question",
-      "Ask the student an exam-style question. This shows it to them, so don't also write it in your message.",
+      "Ask the student an exam-style question, or set a practice problem or build task. This shows it to them, so don't also write it in your message.",
       { question: z.string().describe("The full question, formatted like your messages"), conceptIds: z.array(z.string()).describe("Concepts the question tests") },
       async (input) => {
         const result = apply({ type: "question_asked", ...input });

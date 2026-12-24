@@ -1,5 +1,6 @@
 import { currentStep } from "../../shared/lesson.ts";
-import type { Lesson, Plan, Progress, Review } from "../../shared/types.ts";
+import { practiceKind } from "../../shared/practice.ts";
+import type { Concept, Lesson, Plan, Progress, Review } from "../../shared/types.ts";
 
 /** The lesson's files, as paths the teacher can open. */
 export function fileList(lesson: Lesson): string {
@@ -40,6 +41,10 @@ export function directive(plan: Plan, progress: Progress, lessonId: string): str
         .join("\n");
     }
     case "concept_question":
+      if (practiceKind(concept(step.conceptId)))
+        return step.question === null
+          ? setPractice(plan, lesson, concept(step.conceptId))
+          : reviewPractice(step.question, concept(step.conceptId));
       if (step.question === null)
         return `Ask exactly one exam-style question on "${concept(step.conceptId).title}" by calling ask_question with conceptIds ["${step.conceptId}"]. Then stop and wait for the answer.`;
       return marking(step.question, `on "${concept(step.conceptId).title}"`);
@@ -50,7 +55,7 @@ export function directive(plan: Plan, progress: Progress, lessonId: string): str
         return `All concepts are taught. Ask an exam-style question on the lesson as a whole, question ${step.number} of 2, combining ideas from more than one concept where possible${step.number === 2 ? " and different from the first" : ""}. Ask it by calling ask_question with the IDs of the concepts it tests. Then stop and wait for the answer. Concept IDs: ${ids}.`;
       return marking(step.question, `on the whole lesson, ${step.number} of 2. Concept IDs: ${ids}`);
     case "summary":
-      return `Both lesson questions are finished. Close the lesson in two or three sentences, then call save_summary with a short note for the next lesson's teacher: what was covered, what the student found hard, and which explanations helped.`;
+      return `The lesson's questions are finished. Close the lesson in two or three sentences, then call save_summary with a short note for the next lesson's teacher: what was covered, what the student found hard, and which explanations helped.`;
     case "done":
       return `This lesson is finished. Answer anything the student asks about it. If they want the next lesson, point them to the Next lesson button.`;
   }
@@ -67,7 +72,9 @@ function reviewDirective(lesson: Lesson, progress: Progress, step: Review): stri
       return [
         `${place} ${fileList(lesson)}`,
         step.pending
-          ? `Explain it again now, in a different way from before and with a new example. Goal: ${c.goal}.`
+          ? practiceKind(c)
+            ? `Walk through a full solution now, step by step, starting from what the student tried. Goal: ${c.goal}.`
+            : `Explain it again now, in a different way from before and with a new example. Goal: ${c.goal}.`
           : "You have already explained it again, so just respond to the student.",
         step.pending && missed.length && `Focus on what they got wrong: ${missed.join("; ")}.`,
         "Then invite questions and stop. If the student says they are ready for a question, call advance.",
@@ -75,10 +82,11 @@ function reviewDirective(lesson: Lesson, progress: Progress, step: Review): stri
         .filter(Boolean)
         .join("\n");
     case "concept_question":
+      if (step.question !== null && practiceKind(c)) return `${place}\n${reviewPractice(step.question, c)}`;
       if (step.question !== null) return `${place}\n${marking(step.question, `on "${c.title}"`)}`;
       return [
         place,
-        `Ask exactly one new exam-style question on it by calling ask_question with conceptIds ["${c.id}"]. Then stop and wait for the answer.`,
+        `${practiceKind(c) ? "Set one new problem that is similar and uses the same ideas" : "Ask exactly one new exam-style question on it"} by calling ask_question with conceptIds ["${c.id}"]. Then stop and wait for the answer.`,
         past.length && `Make it clearly different from the ones already asked:\n${past.map((r) => `- ${r.question}`).join("\n")}`,
       ]
         .filter(Boolean)
@@ -87,6 +95,26 @@ function reviewDirective(lesson: Lesson, progress: Progress, step: Review): stri
       return `${place} The new question on it is finished. Answer anything the student asks. If they ask to return to the lesson, call advance.`;
   }
 }
+
+/** Hands over a practice problem or build task without teaching it. */
+function setPractice(plan: Plan, lesson: Lesson, c: Concept): string {
+  const what = practiceKind(c) === "build" ? "build task" : "practice";
+  const before = plan.lessons
+    .slice(0, plan.lessons.indexOf(lesson))
+    .flatMap((l) => l.concepts.filter((x) => practiceKind(x) === "problem").map((x) => `- ${l.title}: ${x.title} (${x.goal})`));
+  const again = /\b(again|past|earlier|previous|re-?solve|random)\b/i.test(`${c.title} ${c.goal}`) && before.length > 0;
+  return [
+    `Now set this ${what} for the student to try on their own: "${c.title}". ${c.goal} ${fileList(lesson)}`,
+    `Give it by calling ask_question once with conceptIds ["${c.id}"], with everything needed to start. If it covers several problems, put them all in that one question, numbered in order. Don't explain how to solve it, and give no hints. Then stop and wait for their work.`,
+    again && `Earlier problems, if this goes back to any:\n${before.join("\n")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+const reviewPractice = (question: string, c: Concept) =>
+  `The student is working on "${c.title}". They were given: "${question}"
+If they send their work, review it. If something fails, show an input where it goes wrong and let them try again, without giving the solution; don't call record_answer yet. Once everything works, or they give up or ask for the solution, finish the review and call record_answer. If they ask something, help without giving the solution away.`;
 
 const marking = (question: string, about: string) =>
   `The student has been asked this question (${about}): "${question}"\nIf their message is an attempt, mark it, explain any mistake, and call record_answer. If it isn't, help without giving the answer away.`;

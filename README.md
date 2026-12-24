@@ -36,7 +36,7 @@ flowchart TD
 
 - **Shared memory in files:** `course.md` holds what to teach and `progress.md` holds what has been covered and how the answers went. A new session starts from these files, so nothing has to be uploaded or explained again.
 - **MCP tools:** the teacher acts through five custom tools on an in-process MCP server: `show_page`, `ask_question`, `record_answer`, `advance` and `save_summary`.
-- **Steps enforced by the app:** each lesson runs as teach, question, feedback, with two questions on the whole lesson at the end. The app checks every progress update against the current step and rejects any that don't fit.
+- **Steps enforced by the app:** each lesson runs as teach, question, feedback, with two questions on the whole lesson at the end. Concepts whose title starts with `LeetCode:`, `NeetCode practice:`, `Practice:` or `Build:` are set for the student to try first and reviewed after; problems take the place of the two final questions. The app checks every progress update against the current step and rejects any that don't fit.
 - **Human approval:** a new or changed plan is only a draft until you approve it.
 - **Limited access:** agents can read files in the current course's folder and nothing else. They have no shell, web access or file editing.
 - **Models matched to jobs:** the stronger model teaches, and a cheaper one handles reading and side questions. Both are set in `settings.json`.

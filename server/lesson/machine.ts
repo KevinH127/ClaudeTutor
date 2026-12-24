@@ -1,4 +1,5 @@
 import { currentStep } from "../../shared/lesson.ts";
+import { hasProblems, practiceKind } from "../../shared/practice.ts";
 import type { ConceptStatus, Lesson, Plan, Progress, QuestionResult, Review, Step } from "../../shared/types.ts";
 
 export type LessonEvent =
@@ -27,11 +28,13 @@ function untaught(lesson: Lesson, p: Progress) {
   });
 }
 
-/** Teaches the next untaught concept, or moves to the lesson questions if there is none. */
+/** Teaches the next untaught concept, or sets it if it is practice. After the last one come the lesson questions. */
 function nextStep(lesson: Lesson, p: Progress, date: string | null): Step {
   const concept = untaught(lesson, p);
+  if (!concept && hasProblems(lesson)) return { kind: "summary" };
   if (!concept) return { kind: "lesson_question", number: 1, question: null, conceptIds: [] };
   setStatus(p, [concept.id], "in_progress", date);
+  if (practiceKind(concept)) return { kind: "concept_question", conceptId: concept.id, question: null };
   return { kind: "teaching", conceptId: concept.id, pending: true };
 }
 
