@@ -8,6 +8,8 @@ fail() {
   exit 1
 }
 
+# Node installed with nvm isn't always on the path here.
+command -v node >/dev/null || { [[ -s ~/.nvm/nvm.sh ]] && source ~/.nvm/nvm.sh; }
 command -v node >/dev/null || fail "Node.js isn't installed. Get it from https://nodejs.org, then try again."
 port=$(node -p 'JSON.parse(require("fs").readFileSync("settings.json", "utf8")).port') || fail "settings.json has a problem."
 url="http://127.0.0.1:$port"
