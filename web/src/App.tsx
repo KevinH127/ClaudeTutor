@@ -6,6 +6,7 @@ import { AddCourse } from "./AddCourse.tsx";
 import { LessonView } from "./LessonView.tsx";
 import { PlanReview } from "./PlanReview.tsx";
 import { Sidebar } from "./Sidebar.tsx";
+import { useOpen } from "./useOpen.ts";
 import { UsageBars } from "./UsageBars.tsx";
 
 export function App() {
@@ -15,6 +16,7 @@ export function App() {
   const [lessonId, setLessonId] = useState<string | null>(null);
   const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
   const [replies, setReplies] = useState(0);
+  const [listOpen, toggleList] = useOpen("course-list");
   const [error, setError] = useState<string | null>(null);
   const report = (e: unknown) => setError((e as Error).message);
 
@@ -96,27 +98,38 @@ export function App() {
   else main = <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>;
 
   return (
-    <div className="app">
-      <Sidebar
-        courses={courses}
-        view={view}
-        lessonId={screen === "lesson" ? lessonId : null}
-        onOpenCourse={(slug) => {
-          if (!(reviewing && !view.plan && slug === view.slug)) openCourse(slug);
-        }}
-        onOpenLesson={openLesson}
-        onAddCourse={() => {
-          setView(null);
-          setLessonId(null);
-          setScreen("add");
-        }}
-        onAddMaterials={() => setScreen("add")}
-        onReview={reopenReview}
-        footer={<UsageBars checks={replies} />}
-      />
+    <div className={listOpen ? "app" : "app list-closed"}>
+      {listOpen && (
+        <Sidebar
+          courses={courses}
+          view={view}
+          lessonId={screen === "lesson" ? lessonId : null}
+          onOpenCourse={(slug) => {
+            if (!(reviewing && !view.plan && slug === view.slug)) openCourse(slug);
+          }}
+          onOpenLesson={openLesson}
+          onAddCourse={() => {
+            setView(null);
+            setLessonId(null);
+            setScreen("add");
+          }}
+          onAddMaterials={() => setScreen("add")}
+          onReview={reopenReview}
+          footer={<UsageBars checks={replies} />}
+        />
+      )}
       <div className="content">
         <header>
-          <span>{view?.name}</span>
+          <button
+            className="toggle"
+            aria-label={listOpen ? "Hide course list" : "Show course list"}
+            title={listOpen ? "Hide course list" : "Show course list"}
+            aria-expanded={listOpen}
+            onClick={toggleList}
+          >
+            ☰
+          </button>
+          <span className="course-name">{view?.name}</span>
           <span className="login">{status?.login}</span>
         </header>
         {status?.login === "Not logged in" && (

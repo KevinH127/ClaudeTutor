@@ -28,6 +28,7 @@ const course = (slug: string, progress: Progress): CourseView => ({
 let courses: Record<string, CourseView>;
 let messages: ChatMessage[];
 beforeEach(() => {
+  localStorage.clear();
   courses = { A: course("A", progressAt({ kind: "teaching", conceptId: "c1" })), B: course("B", progressAt(null)) };
   messages = [{ role: "teacher", text: "Welcome", at: "1" }];
   vi.mocked(api.getStatus).mockResolvedValue({ login: "Claude plan", poppler: true });
@@ -180,4 +181,40 @@ test("the divider between chat and slides can be moved with the keyboard, and st
   render(<App />);
   await open("A");
   expect(await screen.findByRole("separator")).toHaveAttribute("aria-valuenow", moved);
+});
+
+test("the course list can be closed, stays closed, and comes back", async () => {
+  render(<App />);
+  await open("Hide course list");
+  expect(screen.queryByRole("navigation")).toBeNull();
+  cleanup();
+  render(<App />);
+  expect(screen.queryByRole("navigation")).toBeNull();
+  await open("Show course list");
+  expect(screen.getByRole("navigation")).toBeInTheDocument();
+});
+
+test("the slides can be closed without losing a half-typed answer, and stay closed", async () => {
+  courses.A!.plan!.lessons[0]!.slides = ["slides/lecture1.pdf"];
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  await userEvent.type(screen.getByRole("textbox"), "half an ans");
+  await open("Hide slides");
+  expect(screen.queryByRole("separator")).toBeNull();
+  expect(screen.getByRole("textbox")).toHaveValue("half an ans");
+  cleanup();
+  render(<App />);
+  await open("A");
+  await open("Show slides");
+  expect(screen.getByRole("separator")).toBeInTheDocument();
+});
+
+test("a lesson without slides has no slides button", async () => {
+  courses.A!.plan!.lessons[0]!.slides = [];
+  courses.A!.plan!.lessons[0]!.textbook = [];
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  expect(screen.queryByRole("button", { name: /slides/ })).toBeNull();
 });

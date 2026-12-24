@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChatMessage, CourseView, Progress, TurnInput } from "../../shared/types.ts";
 import { getChat, NotSentError, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
 import { Chat } from "./Chat.tsx";
+import { useOpen } from "./useOpen.ts";
 import { Divider } from "./Divider.tsx";
 import { LessonProgress } from "./LessonProgress.tsx";
 import { Controls } from "./Controls.tsx";
@@ -29,6 +30,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   const [canRetry, setCanRetry] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [reloads, setReloads] = useState(0);
+  const [slidesOpen, toggleSlides] = useOpen("slides");
   const [place, setPlace] = useState({
     file: files[0],
     page: lesson.slides.length ? 1 : (lesson.textbook[0]?.startPage ?? 1),
@@ -126,9 +128,12 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   return (
     <>
       <main className="lesson">
-        <h2>
-          Lesson {plan.lessons.indexOf(lesson) + 1}: {lesson.title}
-        </h2>
+        <div className="lesson-top">
+          <h2>
+            Lesson {plan.lessons.indexOf(lesson) + 1}: {lesson.title}
+          </h2>
+          {place.file && <button onClick={toggleSlides}>{slidesOpen ? "Hide slides" : "Show slides"}</button>}
+        </div>
         <LessonProgress lesson={lesson} progress={view.progress} />
         <Chat messages={messages} questions={questions} streaming={streaming} photoUrl={photo} />
         {error && (
@@ -148,8 +153,8 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           photoUrl={photo}
         />
       </main>
-      {place.file && <Divider />}
-      {place.file && (
+      {place.file && slidesOpen && <Divider />}
+      {place.file && slidesOpen && (
         <PdfViewer
           slug={view.slug}
           files={files}
