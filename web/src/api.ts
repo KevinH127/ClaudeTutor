@@ -6,6 +6,17 @@ async function check(res: Response): Promise<Response> {
   throw new Error(body?.error ?? `The app returned an error (${res.status}).`);
 }
 
+/** The app never received a message, so it can be sent again. */
+export class NotSentError extends Error {
+  constructor(
+    message: string,
+    /** 0 when the app couldn't be reached. */
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   return (await check(await fetch(path))).json();
 }
@@ -41,10 +52,12 @@ export async function uploadFile(
   kind: FileKind,
   file: File,
   replace: boolean,
+  /** For a syllabus: also removes one that was pasted earlier. */
+  only = false,
 ): Promise<"saved" | "exists"> {
   const body = new FormData();
   body.append("file", file);
-  const url = `/api/courses/${slug}/files?kind=${kind}&replace=${replace ? 1 : 0}`;
+  const url = `/api/courses/${slug}/files?kind=${kind}&replace=${replace ? 1 : 0}&only=${only ? 1 : 0}`;
   const res = await fetch(url, { method: "POST", body });
   if (res.status === 409) return "exists";
   await check(res);
@@ -52,10 +65,15 @@ export async function uploadFile(
 }
 
 const draftUrl = (slug: string) => `/api/courses/${slug}/draft`;
-export const saveSyllabus = async (slug: string, text: string) => void (await send("PUT", `/api/courses/${slug}/syllabus`, { text }));
+/** `only` also removes a syllabus PDF added earlier. */
+export const saveSyllabus = async (slug: string, text: string, only = false) =>
+  void (await send("PUT", `/api/courses/${slug}/syllabus`, { text, only }));
 export const startDraft = async (slug: string) => void (await send("POST", draftUrl(slug)));
-export const saveDraft = async (slug: string, plan: PlanInput) => void (await send("PUT", draftUrl(slug), plan));
-export const approveDraft = async (slug: string) => void (await send("POST", `${draftUrl(slug)}/approve`));
+/** Saves edits made to version `rev` of the draft, and returns the new version. */
+export const saveDraft = async (slug: string, plan: PlanInput, rev: string): Promise<string> =>
+  (await (await send("PUT", `${draftUrl(slug)}?rev=${rev}`, plan)).json()).rev;
+export const approveDraft = async (slug: string, rev: string) =>
+  void (await send("POST", `${draftUrl(slug)}/approve?rev=${rev}`));
 export const discardDraft = async (slug: string) => void (await send("DELETE", draftUrl(slug)));
 
 /** Uploads a photo for a message and returns its name. */
@@ -66,20 +84,23 @@ export async function uploadPhoto(slug: string, lessonId: string, photo: File): 
   return (await res.json()).name;
 }
 
-/** Sends one chat turn, passing on events as they arrive. */
+/** Sends one chat turn, passing on events as they arrive. Throws NotSentError if the app didn't accept it. */
 export async function sendTurn(
   slug: string,
   lessonId: string,
   input: TurnInput,
   onEvent: (e: TurnEvent) => void,
 ): Promise<void> {
-  const res = await check(
-    await fetch(`/api/courses/${slug}/lessons/${lessonId}/turn`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    }),
-  );
+  const res = await fetch(`/api/courses/${slug}/lessons/${lessonId}/turn`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => {
+    throw new NotSentError("Couldn't reach the app. Check that it is still running, then send this again.", 0);
+  });
+  await check(res).catch((e: Error) => {
+    throw new NotSentError(e.message, res.status);
+  });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {

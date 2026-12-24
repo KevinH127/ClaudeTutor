@@ -46,7 +46,7 @@ test("a broken course says what is wrong", () => {
 
 test("a plan waiting for review can be opened, without blocking lessons", async () => {
   const onReview = vi.fn();
-  const waiting = { ...view, draft: { state: "ready" as const, message: "", plan: samplePlan() } };
+  const waiting = { ...view, draft: { state: "ready" as const, message: "", plan: samplePlan(), rev: "r" } };
   render(<Sidebar courses={courses} view={waiting} lessonId="l1" onOpenCourse={vi.fn()} onOpenLesson={vi.fn()} onReview={onReview} />);
   expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Review new plan" }));

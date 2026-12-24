@@ -29,7 +29,7 @@ export function directive(plan: Plan, progress: Progress, lessonId: string): str
           `If you haven't yet, list the lesson's concepts first: ${lesson.concepts.map((x) => x.title).join("; ")}.`,
         recap.length &&
           `Before the new material, briefly recap what the student found hard earlier, without asking questions: ${recap.map((id) => concept(id).title).join("; ")}.`,
-        `Teach only: ${c.title}. Goal: ${c.goal}. If you have already explained it, just respond to the student.`,
+        `Teach only: ${c.title}. Goal: ${c.goal}. ${step.pending ? "It hasn't been fully explained yet, so explain it now." : "You have already explained it, so just respond to the student."}`,
         `Then invite questions and stop. If the student says they are ready for the question, call advance.`,
       ]
         .filter(Boolean)

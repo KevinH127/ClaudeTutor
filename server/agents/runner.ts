@@ -31,11 +31,10 @@ export interface AgentRunner {
   run(req: AgentRequest, onEvent: (e: AgentEvent) => void): Promise<AgentOutcome>;
 }
 
-/** In plan mode, API keys are removed so usage can never be billed by surprise. */
+/** In plan mode, API keys and other providers are removed so usage can never be billed by surprise. */
 export function agentEnv(auth: Settings["auth"], env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (auth === "api-key") return { ...env };
-  const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...rest } = env;
-  return rest;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(ANTHROPIC_|CLAUDE_CODE_USE_)/.test(name)));
 }
 
 export function failReason(code: string | undefined, message: string): FailReason {

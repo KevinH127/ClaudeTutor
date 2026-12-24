@@ -39,7 +39,7 @@ test("starting a lesson runs the teacher with its settings", async () => {
   expect(runner.requests[0]).toMatchObject({ ...settings.teacher, resume: undefined });
   expect(runner.requests[0]!.systemPrompt).toContain("private tutor");
   expect(runner.requests[0]!.prompt).toContain("Teach only: What an eigenvector is");
-  expect(events.map((e) => e.type)).toEqual(["progress", "text", "end"]);
+  expect(events.map((e) => e.type)).toEqual(["progress", "text", "progress", "end"]);
   expect(chat()).toEqual([["teacher", "Welcome"]]);
   expect(lesson().sessionId).toBe("session-1");
 });
@@ -222,4 +222,48 @@ test("a missing photo is refused before anything is saved", async () => {
   const events = await send({ text: "here", images: ["ffff.jpg"] });
   expect(events.map((e) => e.type)).toEqual(["error", "end"]);
   expect(chat()).toEqual([["teacher", "Welcome"]]);
+});
+
+test("a concept only counts as explained once a reply to it finishes", async () => {
+  await send({ action: "start" }, { text: "Partly", ...limit });
+  expect(lesson().step).toMatchObject({ pending: true });
+  const refused = await send({ action: "advance" });
+  expect(refused).toContainEqual(expect.objectContaining({ type: "error" }));
+  expect(runner.requests).toHaveLength(1);
+
+  const events = await send({ action: "retry" }, { text: "Here is the idea" });
+  expect(lesson().step).toEqual({ kind: "teaching", conceptId: "c1" });
+  expect(events.findLast((e) => e.type === "progress")).toMatchObject({
+    progress: { lessons: { l1: { step: { kind: "teaching", conceptId: "c1" } } } },
+  });
+});
+
+test("a plan change during a reply doesn't count its new concept as explained", async () => {
+  let release = () => {};
+  const wait = new Promise<void>((r) => (release = r));
+  const turn = send({ action: "start" }, { text: "About c1", wait });
+  const p = store.readProgress(slug);
+  p.lessons.l1!.step = { kind: "teaching", conceptId: "c2", pending: true };
+  store.writeProgress(slug, p);
+  release();
+  await turn;
+  expect(lesson().step).toEqual({ kind: "teaching", conceptId: "c2", pending: true });
+});
+
+test("a button pressed on an out-of-date page is refused", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  await send({ action: "advance", at: "teaching/c1" }, { text: "Q?", calls: [asks] });
+  await send({ text: "answer" }, { text: "Right", calls: [correct] });
+  await send({ action: "advance", at: "concept_done/c1" }, { text: "About c2" });
+  const before = store.readProgress(slug);
+  await expect(service.turn(slug, "l1", { action: "advance", at: "concept_done/c1" }, () => {})).rejects.toThrow(/moved on/);
+  expect(store.readProgress(slug)).toEqual(before);
+  expect(service.isRunning(slug, "l1")).toBe(false);
+});
+
+test("going back to an unfinished lesson makes it the current one", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  store.writeProgress(slug, { ...store.readProgress(slug), currentLessonId: "l2" });
+  await send({ text: "hi" }, { text: "Hello" });
+  expect(store.readProgress(slug).currentLessonId).toBe("l1");
 });

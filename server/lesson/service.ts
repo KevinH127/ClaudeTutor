@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { stepKey } from "../../shared/lesson.ts";
 import type { FailReason, Plan, Progress, TurnEvent, TurnInput } from "../../shared/types.ts";
 import type { AgentOutcome, AgentRunner } from "../agents/runner.ts";
 import { teacherTools } from "../agents/teacherTools.ts";
@@ -13,6 +14,13 @@ type Message = { text: string; images: string[] };
 export class BusyError extends Error {
   constructor(message = "Claude is still replying in this lesson.") {
     super(message);
+  }
+}
+
+/** The page that sent this was showing an earlier step. */
+export class OutdatedError extends BusyError {
+  constructor() {
+    super("This lesson has moved on since this page was loaded. Here is where it is now.");
   }
 }
 
@@ -48,6 +56,8 @@ export class LessonService {
     if (!plan?.lessons.some((l) => l.id === lessonId)) throw new NotFoundError("That lesson isn't in the plan.");
     const key = `${slug}/${lessonId}`;
     if (this.running.has(key)) throw new BusyError();
+    const step = this.store.readProgress(slug).lessons[lessonId]?.step;
+    if ("at" in input && input.at && (!step || stepKey(step) !== input.at)) throw new OutdatedError();
     this.running.add(key);
     try {
       await this.runTurn(slug, lessonId, input, emit);
@@ -84,6 +94,26 @@ export class LessonService {
       if (alreadyStarted) return;
     }
 
+    const current = store.readProgress(slug);
+    const record = current.lessons[lessonId];
+    if (record && record.step.kind !== "done" && current.currentLessonId !== lessonId) {
+      current.currentLessonId = lessonId;
+      store.writeProgress(slug, current);
+      emit({ type: "progress", progress: current });
+    }
+
+    // The concept this reply is about, which changes if the teacher moves the lesson on.
+    let teaching: string | null = null;
+    const follow = (p: Progress) => {
+      const step = p.lessons[lessonId]?.step;
+      teaching = step?.kind === "teaching" ? step.conceptId : null;
+    };
+    follow(current);
+    const onProgress = (p: Progress) => {
+      follow(p);
+      emit({ type: "progress", progress: p });
+    };
+
     let reply = "";
     let afterQuestion = false;
     const onText = (delta: string) => {
@@ -102,12 +132,13 @@ export class LessonService {
       afterQuestion = true;
     };
     try {
-      let outcome = await this.ask(slug, lessonId, message, "", onText, onQuestion, emit);
+      let outcome = await this.ask(slug, lessonId, message, "", onText, onQuestion, onProgress, emit);
       if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
         if (reply) onText("\n\n");
         const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
-        outcome = await this.ask(slug, lessonId, null, nudge, onText, onQuestion, emit);
+        outcome = await this.ask(slug, lessonId, null, nudge, onText, onQuestion, onProgress, emit);
       }
+      if (outcome.ok && reply.trim() && teaching) this.markExplained(slug, lessonId, teaching, emit);
       if (!outcome.ok)
         emit({ type: "error", reason: outcome.reason, message: failMessage(outcome.reason, outcome.message) });
     } finally {
@@ -124,6 +155,7 @@ export class LessonService {
     nudge: string,
     onText: (delta: string) => void,
     onQuestion: (question: string) => void,
+    onProgress: (p: Progress) => void,
     emit: (e: TurnEvent) => void,
   ): Promise<AgentOutcome> {
     const { store } = this;
@@ -155,7 +187,7 @@ export class LessonService {
             userTyped: message !== null,
             onShowPage: (file, page) => emit({ type: "page", file, page }),
             onQuestion,
-            onProgress: (p) => emit({ type: "progress", progress: p }),
+            onProgress,
           }),
         },
         (e) => {
@@ -174,6 +206,16 @@ export class LessonService {
     const outcome = await run(saved);
     if (!outcome.ok && outcome.reason === "session_missing" && saved) return run(undefined);
     return outcome;
+  }
+
+  private markExplained(slug: string, lessonId: string, conceptId: string, emit: (e: TurnEvent) => void) {
+    const progress = this.store.readProgress(slug);
+    const step = progress.lessons[lessonId]?.step;
+    if (step?.kind !== "teaching" || !step.pending) return;
+    const result = applyEvent(this.store.readPlan(slug)!, progress, lessonId, { type: "explained", conceptId }, today());
+    if (!result.ok) return;
+    this.store.writeProgress(slug, result.progress);
+    emit({ type: "progress", progress: result.progress });
   }
 
   private stepUnfinished(slug: string, lessonId: string): boolean {

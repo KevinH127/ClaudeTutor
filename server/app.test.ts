@@ -5,7 +5,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, expect, test } from "vitest";
-import type { PlanInput } from "../shared/types.ts";
+import type { Plan, PlanInput } from "../shared/types.ts";
 import { createApp } from "./app.ts";
 import { CourseStore } from "./course/store.ts";
 import { loadSettings } from "./settings.ts";
@@ -43,7 +43,7 @@ test("a turn streams events and saves the chat", async () => {
   const res = await request(app).post(turnUrl()).send({ action: "start" });
   expect(res.headers["content-type"]).toContain("text/event-stream");
   const types = res.text.trim().split("\n\n").map((l) => JSON.parse(l.slice("data: ".length)).type);
-  expect(types).toEqual(["progress", "text", "end"]);
+  expect(types).toEqual(["progress", "text", "progress", "end"]);
   const chat = await request(app).get(`/api/courses/${slug}/lessons/l1/chat`);
   expect(chat.body).toMatchObject({ messages: [{ role: "teacher", text: "Welcome" }], running: false });
 });
@@ -188,19 +188,19 @@ test("a draft can be edited, approved, and keeps progress", async () => {
 
   const edited: PlanInput = structuredClone(plan);
   edited.lessons[0]!.concepts.push({ id: null, title: "New", goal: "g" });
-  const put = await request(app).put(draftUrl).send(edited);
-  expect(put.body.lessons[0].concepts[2]).toEqual({ id: "c4", title: "New", goal: "g" });
+  const put = (await request(app).put(draftUrl).send(edited)).body.plan as Plan;
+  expect(put.lessons[0]!.concepts[2]).toEqual({ id: "c4", title: "New", goal: "g" });
 
-  const broken = structuredClone(put.body);
-  broken.lessons[1].concepts = [];
+  const broken = structuredClone(put);
+  broken.lessons[1]!.concepts = [];
   await request(app).put(draftUrl).send(broken);
   const refused = await request(app).post(`${draftUrl}/approve`);
   expect(refused.status).toBe(400);
   expect(refused.body.error).toContain("Lesson 2 has no concepts");
 
-  await request(app).put(draftUrl).send(put.body);
+  await request(app).put(draftUrl).send(put);
   expect((await request(app).post(`${draftUrl}/approve`)).status).toBe(200);
-  expect(store.readPlan(slug)).toEqual(put.body);
+  expect(store.readPlan(slug)).toEqual(put);
   expect(store.readDraft(slug)).toBeNull();
   expect(store.readProgress(slug).concepts.c1!.status).toBe("taught");
   expect((await request(app).post(`${draftUrl}/approve`)).status).toBe(400);
@@ -222,4 +222,45 @@ test("starting the reader returns at once", async () => {
   expect((await request(app).post(`/api/courses/${slug}/draft`)).status).toBe(202);
   expect(store.readDraft(slug)!.state).toBe("reading");
   await expect.poll(() => store.readDraft(slug)?.state).toBe("failed");
+});
+
+test("the page hears that a message arrived before Claude starts replying", async () => {
+  let release = () => {};
+  runner.replies.push({ text: "Welcome" }, { text: "Hi", wait: new Promise<void>((r) => (release = r)) });
+  await request(app).post(turnUrl()).send({ action: "start" });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const { port } = server.address() as { port: number };
+  const res = await fetch(`http://127.0.0.1:${port}${turnUrl()}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "hello" }),
+  });
+  expect(res.status).toBe(200);
+  release();
+  expect(await res.text()).toContain("Hi");
+  server.close();
+});
+
+test("a new syllabus can replace the old one, whichever way it was added", async () => {
+  const url = `/api/courses/${slug}`;
+  await request(app).put(`${url}/syllabus`).send({ text: "Old" });
+  await request(app).post(`${url}/files?kind=syllabus&only=1`).attach("file", pdf(), "s.pdf");
+  expect(store.syllabus(slug)).toEqual({ text: null, pdf: "syllabus.pdf" });
+  await request(app).put(`${url}/syllabus`).send({ text: "Extra" });
+  expect(store.syllabus(slug)).toEqual({ text: "Extra", pdf: "syllabus.pdf" });
+  await request(app).put(`${url}/syllabus`).send({ text: "New", only: true });
+  expect(store.syllabus(slug)).toEqual({ text: "New", pdf: null });
+});
+
+test("an edit or approval based on an older draft is refused", async () => {
+  const draftUrl = `/api/courses/${slug}/draft`;
+  const plan = { ...samplePlan(), lessons: samplePlan().lessons.map((l) => ({ ...l, slides: [], textbook: [] })) };
+  store.writeDraft(slug, { state: "ready", message: "", plan });
+  const { rev } = (await request(app).get(`/api/courses/${slug}`)).body.draft;
+  const first = await request(app).put(`${draftUrl}?rev=${rev}`).send({ ...plan, details: "Tab A" });
+  expect(first.status).toBe(200);
+  const stale = await request(app).put(`${draftUrl}?rev=${rev}`).send({ ...plan, details: "Tab B" });
+  expect(stale.status).toBe(409);
+  expect((await request(app).post(`${draftUrl}/approve?rev=${rev}`)).status).toBe(409);
+  expect(store.readDraft(slug)!.plan.details).toBe("Tab A");
+  expect((await request(app).post(`${draftUrl}/approve?rev=${first.body.rev}`)).status).toBe(200);
 });

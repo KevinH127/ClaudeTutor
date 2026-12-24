@@ -13,13 +13,14 @@ const at = (step: Step | null, concepts: Progress["concepts"] = {}): Progress =>
   concepts,
   lessons: step ? { l1: { step, recap: [], sessionId: null, summary: null } } : {},
 });
-function show(progress: Progress, over: { running?: boolean; unanswered?: boolean; onUpload?: (f: File) => Promise<string> } = {}) {
-  const onSend = vi.fn<(i: TurnInput) => void>();
+function show(progress: Progress, over: { running?: boolean; unanswered?: boolean; sent?: boolean; onUpload?: (f: File) => Promise<string> } = {}) {
+  const { sent = true, ...rest } = over;
+  const onSend = vi.fn<(i: TurnInput) => Promise<boolean>>(async () => sent);
   const onOpenLesson = vi.fn();
   const onUpload = over.onUpload ?? vi.fn(async (f: File) => `${f.name}-saved.jpg`);
   render(
     <Controls plan={plan} progress={progress} lessonId="l1" running={false} unanswered={false}
-      onSend={onSend} onOpenLesson={onOpenLesson} photoUrl={(n) => `/p/${n}`} {...over} onUpload={onUpload} />,
+      onSend={onSend} onOpenLesson={onOpenLesson} photoUrl={(n) => `/p/${n}`} {...rest} onUpload={onUpload} />,
   );
   return { onSend, onOpenLesson, onUpload };
 }
@@ -27,10 +28,11 @@ const taught = { status: "taught" as const, date: null };
 
 test.each<[string, Progress, string, TurnInput]>([
   ["not started", at(null), "Start lesson", { action: "start" }],
-  ["teaching", at({ kind: "teaching", conceptId: "c1" }), "I'm ready for the question", { action: "advance" }],
-  ["question asked", at({ kind: "concept_question", conceptId: "c1", question: "Q" }), "Skip question", { action: "skip" }],
-  ["concept done", at({ kind: "concept_done", conceptId: "c1" }, { c1: taught }), "Next concept", { action: "advance" }],
-  ["last concept done", at({ kind: "concept_done", conceptId: "c2" }, { c1: taught, c2: taught }), "Lesson questions", { action: "advance" }],
+  ["teaching", at({ kind: "teaching", conceptId: "c1" }), "I'm ready for the question", { action: "advance", at: "teaching/c1" }],
+  ["concept not explained yet", at({ kind: "teaching", conceptId: "c1", pending: true }), "Teach this concept", { action: "retry" }],
+  ["question asked", at({ kind: "concept_question", conceptId: "c1", question: "Q" }), "Skip question", { action: "skip", at: "concept_question/c1" }],
+  ["concept done", at({ kind: "concept_done", conceptId: "c1" }, { c1: taught }), "Next concept", { action: "advance", at: "concept_done/c1" }],
+  ["last concept done", at({ kind: "concept_done", conceptId: "c2" }, { c1: taught, c2: taught }), "Lesson questions", { action: "advance", at: "concept_done/c2" }],
   ["question not asked yet", at({ kind: "concept_question", conceptId: "c1", question: null }), "Continue", { action: "retry" }],
   ["summary", at({ kind: "summary" }), "Continue", { action: "retry" }],
 ])("%s shows the right button", async (_name, progress, label, input) => {
@@ -92,4 +94,21 @@ test("a photo that can't be used says why", async () => {
   show(at({ kind: "teaching", conceptId: "c1" }), { onUpload: async () => { throw new Error("sketch isn't a photo"); } });
   await userEvent.upload(screen.getByLabelText("Add photo"), photo);
   expect(await screen.findByText("sketch isn't a photo")).toBeInTheDocument();
+});
+
+test("a message that couldn't be sent stays in the box, with its photos", async () => {
+  show(at({ kind: "teaching", conceptId: "c1" }), { sent: false });
+  await userEvent.upload(screen.getByLabelText("Add photo"), photo);
+  await screen.findByRole("img");
+  await userEvent.type(screen.getByRole("textbox"), "my answer{Enter}");
+  expect(screen.getByRole("textbox")).toHaveValue("my answer");
+  expect(screen.getByRole("img", { name: "Photo to send" })).toBeInTheDocument();
+});
+
+test("says so when more than five photos are added", async () => {
+  const { onUpload } = show(at({ kind: "teaching", conceptId: "c1" }));
+  const six = Array.from({ length: 6 }, (_, i) => new File(["x"], `p${i}`, { type: "image/png" }));
+  await userEvent.upload(screen.getByLabelText("Add photo"), six);
+  expect(await screen.findByText(/five photos/)).toBeInTheDocument();
+  expect(onUpload).toHaveBeenCalledTimes(5);
 });

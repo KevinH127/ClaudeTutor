@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { continueLessonId } from "../../shared/lesson.ts";
 import type { CourseSummary, CourseView, Progress, Status } from "../../shared/types.ts";
 import { getCourse, getCourses, getStatus } from "./api.ts";
 import { AddCourse } from "./AddCourse.tsx";
@@ -30,9 +31,16 @@ export function App() {
   };
   const slug = view?.slug;
   const refresh = useCallback(() => {
-    if (slug) getCourse(slug).then(setView, report);
+    if (slug) getCourse(slug).then((v) => setView((now) => (now?.slug === slug ? v : now)), report);
   }, [slug]);
-  const onProgress = useCallback((progress: Progress) => setView((v) => v && { ...v, progress }), []);
+  // A reply can still be running in a course that is no longer open.
+  const onProgress = useCallback(
+    (progress: Progress) =>
+      setView((v) =>
+        v?.slug === slug && v?.plan ? { ...v, progress, continueLessonId: continueLessonId(v.plan, progress) } : v,
+      ),
+    [slug],
+  );
 
   const reading = view?.draft?.state === "reading";
   useEffect(() => {
@@ -56,11 +64,11 @@ export function App() {
   const reopenReview = () => view && openReview(view.slug);
 
   let main;
-  if (screen === "add") main = <AddCourse key={view?.slug ?? "new"} view={view} onStarted={openReview} />;
+  if (screen === "add") main = <AddCourse key={view?.slug ?? "new"} view={view} onStarted={openReview} onCreated={() => getCourses().then(setCourses, report)} />;
   else if (screen === "review" && view?.draft)
     main = (
       <PlanReview
-        key={`${view.slug}/${view.draft.state}`}
+        key={`${view.slug}/${view.draft.state}/${view.draft.state === "ready" ? view.draft.rev : ""}`}
         view={view}
         onApproved={() => openCourse(view.slug)}
         onChanged={refresh}

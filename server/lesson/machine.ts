@@ -2,6 +2,8 @@ import type { ConceptStatus, Lesson, Plan, Progress, QuestionResult, Step } from
 
 export type LessonEvent =
   | { type: "start" }
+  /** A reply explaining the concept has finished. */
+  | { type: "explained"; conceptId: string }
   /** Ready for the question, or on to the next concept. */
   | { type: "advance" }
   | { type: "question_asked"; question: string; conceptIds: string[] }
@@ -26,7 +28,7 @@ function nextStep(lesson: Lesson, p: Progress, date: string | null): Step {
   const concept = untaught(lesson, p);
   if (!concept) return { kind: "lesson_question", number: 1, question: null, conceptIds: [] };
   setStatus(p, [concept.id], "in_progress", date);
-  return { kind: "teaching", conceptId: concept.id };
+  return { kind: "teaching", conceptId: concept.id, pending: true };
 }
 
 export function applyEvent(plan: Plan, progress: Progress, lessonId: string, e: LessonEvent, today: string): Applied {
@@ -53,8 +55,14 @@ export function applyEvent(plan: Plan, progress: Progress, lessonId: string, e: 
   const inLesson = (ids: string[]) => ids.every((id) => lesson.concepts.some((c) => c.id === id));
 
   switch (e.type) {
+    case "explained":
+      if (step.kind === "teaching" && step.conceptId === e.conceptId)
+        record.step = { kind: "teaching", conceptId: step.conceptId };
+      break;
+
     case "advance":
       if (step.kind === "teaching") {
+        if (step.pending) return refuse("This concept hasn't been explained yet.");
         setStatus(p, record.recap, "taught", today);
         record.recap = [];
         record.step = { kind: "concept_question", conceptId: step.conceptId, question: null };
@@ -132,9 +140,4 @@ export function reconcile(plan: Plan, progress: Progress): Progress {
   }
   if (!plan.lessons.some((l) => l.id === p.currentLessonId)) p.currentLessonId = null;
   return p;
-}
-
-export function continueLessonId(plan: Plan, progress: Progress): string | null {
-  const open = plan.lessons.filter((l) => progress.lessons[l.id]?.step.kind !== "done");
-  return (open.find((l) => l.id === progress.currentLessonId) ?? open[0])?.id ?? null;
 }

@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { emptyProgress, samplePlan } from "../../server/testing/fixtures.ts";
+import type { ChatMessage, CourseView, Progress, Step, TurnEvent } from "../../shared/types.ts";
+import * as api from "./api.ts";
+import { App } from "./App.tsx";
+
+vi.mock("./PdfViewer.tsx", () => ({ PdfViewer: () => null }));
+vi.mock("./api.ts", async (original) => {
+  const real = await original<typeof api>();
+  return {
+    ...Object.fromEntries(Object.keys(real).map((k) => [k, vi.fn()])),
+    NotSentError: real.NotSentError,
+  };
+});
+
+const progressAt = (step: Step | null): Progress => ({
+  ...emptyProgress(),
+  currentLessonId: step && "l1",
+  lessons: step ? { l1: { step, recap: [], sessionId: null, summary: null } } : {},
+});
+const course = (slug: string, progress: Progress): CourseView => ({
+  slug, name: slug, plan: samplePlan(), progress, draft: null, continueLessonId: "l1", unassignedSlides: [],
+  materials: { syllabus: true, slides: [], textbook: [] },
+});
+let courses: Record<string, CourseView>;
+let messages: ChatMessage[];
+beforeEach(() => {
+  courses = { A: course("A", progressAt({ kind: "teaching", conceptId: "c1" })), B: course("B", progressAt(null)) };
+  messages = [{ role: "teacher", text: "Welcome", at: "1" }];
+  vi.mocked(api.getStatus).mockResolvedValue({ login: "Claude plan", poppler: true });
+  vi.mocked(api.getCourses).mockResolvedValue(["A", "B"].map((slug) => ({ slug, name: slug, error: null })));
+  vi.mocked(api.getCourse).mockImplementation(async (slug) => courses[slug]!);
+  vi.mocked(api.getChat).mockImplementation(async (slug) => ({ messages: slug === "A" ? messages : [], running: false }));
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+const open = async (name: string) => userEvent.click(await screen.findByRole("button", { name }));
+
+test("a reply still running in one course doesn't change another", async () => {
+  let emit!: (e: TurnEvent) => void;
+  vi.mocked(api.sendTurn).mockImplementation((_s, _l, _i, onEvent) => {
+    emit = onEvent;
+    return new Promise(() => {});
+  });
+  render(<App />);
+  await open("A");
+  await open("I'm ready for the question");
+  await open("B");
+  await screen.findByRole("button", { name: "Start lesson" });
+  act(() => emit({ type: "progress", progress: progressAt({ kind: "concept_question", conceptId: "c1", question: "Q" }) }));
+  expect(screen.getByRole("button", { name: "Start lesson" })).toBeInTheDocument();
+});
+
+test("a message that never arrived goes back in the box instead of looking sent", async () => {
+  vi.mocked(api.sendTurn).mockRejectedValue(new api.NotSentError("Couldn't reach the app.", 0));
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  await userEvent.type(screen.getByRole("textbox"), "my answer{Enter}");
+  expect(await screen.findByText("Couldn't reach the app.")).toBeInTheDocument();
+  expect(screen.getByRole("textbox")).toHaveValue("my answer");
+  expect(document.querySelectorAll(".student")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a page that is out of date catches up", async () => {
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  vi.mocked(api.sendTurn).mockRejectedValue(new api.NotSentError("This lesson has moved on.", 409));
+  courses.A = course("A", progressAt({ kind: "concept_question", conceptId: "c1", question: "Q" }));
+  messages = [...messages, { role: "teacher", text: "Here is Q", at: "2" }];
+  await open("I'm ready for the question");
+  expect(await screen.findByText("Here is Q")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Skip question" })).toBeInTheDocument();
+  expect(screen.getByText("This lesson has moved on.")).toBeInTheDocument();
+});
+
+test("Continue follows progress made since the course was opened", async () => {
+  vi.mocked(api.sendTurn).mockImplementation(async (_s, _l, _i, onEvent) =>
+    onEvent({ type: "progress", progress: progressAt({ kind: "done" }) }));
+  render(<App />);
+  await open("A");
+  await open("I'm ready for the question");
+  await open("Continue");
+  expect(await screen.findByRole("heading", { name: /Lesson 2/ })).toBeInTheDocument();
+});

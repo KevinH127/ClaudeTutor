@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import multer from "multer";
 import { z } from "zod";
+import { continueLessonId } from "../shared/lesson.ts";
 import type { ChatView, CourseView, FileKind, Status, TurnEvent } from "../shared/types.ts";
 import { Reader } from "./agents/reader.ts";
 import type { AgentRunner } from "./agents/runner.ts";
@@ -11,7 +12,7 @@ import { CourseFileError } from "./course/markdown.ts";
 import { coursePages, pageCount } from "./course/pdf.ts";
 import { assignIds, planInputSchema, planProblems, unassignedSlides } from "./course/plan.ts";
 import { NotFoundError, type CourseStore } from "./course/store.ts";
-import { continueLessonId, reconcile } from "./lesson/machine.ts";
+import { reconcile } from "./lesson/machine.ts";
 import { BusyError, LessonService } from "./lesson/service.ts";
 import { savePhoto } from "./lesson/photos.ts";
 import type { Settings } from "./settings.ts";
@@ -44,7 +45,8 @@ const turnInput = z.union([
   z
     .strictObject({ text: z.string().trim(), images: z.array(z.string().regex(/^[a-f0-9-]+\.jpg$/)).max(5).optional() })
     .refine((m) => m.text || m.images?.length),
-  z.strictObject({ action: z.enum(["start", "advance", "skip", "retry"]) }),
+  z.strictObject({ action: z.enum(["start", "retry"]) }),
+  z.strictObject({ action: z.enum(["advance", "skip"]), at: z.string().optional() }),
 ]);
 
 export function createApp({ store, runner, settings, status }: AppDeps): express.Express {
@@ -88,6 +90,7 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
       }
       copyFileSync(path, `${target}.tmp`);
       renameSync(`${target}.tmp`, target);
+      if (kind.data === "syllabus" && req.query.only === "1") store.removeSyllabus(slug, "text");
       res.json({ file });
     } finally {
       rmSync(path, { force: true });
@@ -98,6 +101,7 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
     const text = z.string().trim().min(1).safeParse(req.body?.text);
     if (!text.success) throw new BadRequest("Paste the syllabus first.");
     store.writeSyllabus(req.params.slug, text.data);
+    if (req.body.only === true) store.removeSyllabus(req.params.slug, "pdf");
     res.json({});
   });
 
@@ -117,27 +121,29 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
     });
   });
 
-  const readyDraft = (slug: string) => {
+  const readyDraft = (slug: string, rev: unknown) => {
     const draft = store.readDraft(slug);
     if (draft?.state !== "ready") throw new BadRequest("There is no plan to review.");
+    if (typeof rev === "string" && rev !== draft.rev)
+      throw new BusyError("This plan was changed in another tab. Reload the page to see the latest version.");
     return draft;
   };
 
   app.put("/api/courses/:slug/draft", (req, res) => {
     const { slug } = req.params;
-    const draft = readyDraft(slug);
+    const draft = readyDraft(slug, req.query.rev);
     const input = planInputSchema.safeParse(req.body);
     if (!input.success) throw new BadRequest(z.prettifyError(input.error));
     const plan = assignIds(input.data, [draft.plan, store.readPlan(slug)], store.readProgress(slug));
     store.writeDraft(slug, { ...draft, plan });
-    res.json(plan);
+    res.json({ plan, rev: store.readDraft(slug)!.rev });
   });
 
   app.post("/api/courses/:slug/draft/approve", async (req, res) => {
     const { slug } = req.params;
-    readyDraft(slug);
+    readyDraft(slug, req.query.rev);
     const pages = await coursePages(store, slug);
-    const { plan } = readyDraft(slug);
+    const { plan } = readyDraft(slug, req.query.rev);
     const problems = planProblems(plan, pages);
     if (problems.length) throw new BadRequest(problems.join("\n"));
     const progress = reconcile(plan, store.readProgress(slug));
@@ -218,12 +224,21 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
       return;
     }
     // If the page is closed, writes are dropped but the turn still finishes and is saved.
+    const open = () => {
+      if (res.headersSent) return;
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      res.flushHeaders();
+    };
     const emit = (e: TurnEvent) => {
       if (res.destroyed) return;
-      if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      open();
       res.write(`data: ${JSON.stringify(e)}\n\n`);
     };
-    await lessons.turn(req.params.slug, req.params.id, input.data, emit);
+    const turn = lessons.turn(req.params.slug, req.params.id, input.data, emit);
+    // A turn that is refused fails at once. Otherwise tell the page its message arrived.
+    await Promise.race([turn, new Promise((r) => setImmediate(r))]);
+    if (!res.destroyed) open();
+    await turn;
     res.end();
   });
 

@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import type { Plan, Progress } from "../../shared/types.ts";
 import { emptyProgress, samplePlan } from "../testing/fixtures.ts";
-import { applyEvent, continueLessonId, reconcile, type LessonEvent } from "./machine.ts";
+import { continueLessonId } from "../../shared/lesson.ts";
+import { applyEvent, reconcile, type LessonEvent } from "./machine.ts";
 
 const plan = samplePlan();
 const today = "2026-12-23";
@@ -16,7 +17,13 @@ const fullLesson = [start, next, ask("c1"), right, next, next, ask("c2"), right,
   ask("c1", "c2"), right, ask("c2"), right, summary];
 
 function play(events: LessonEvent[], from: Progress = emptyProgress(), lesson = "l1", p: Plan = plan): Progress {
-  return events.reduce((progress, e) => {
+  return events.reduce((before, e) => {
+    // A finished teaching reply comes before the student moves on.
+    const step = before.lessons[lesson]?.step;
+    const told = step?.kind === "teaching" && e.type === "advance"
+      ? applyEvent(p, before, lesson, { type: "explained", conceptId: step.conceptId }, today)
+      : null;
+    const progress = told?.ok ? told.progress : before;
     const result = applyEvent(p, progress, lesson, e, today);
     if (!result.ok) throw new Error(`${e.type} refused: ${result.reason}`);
     return result.progress;
@@ -32,7 +39,7 @@ function refused(events: LessonEvent[], last: LessonEvent) {
 test("starting teaches the first concept", () => {
   const p = play([start]);
   expect(p.currentLessonId).toBe("l1");
-  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c1" });
+  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c1", pending: true });
   expect(p.concepts.c1!.status).toBe("in_progress");
 });
 
@@ -48,7 +55,7 @@ test("a wrong answer flags the concept but doesn't block", () => {
   const p = play([start, next, ask("c1"), wrong, next]);
   expect(p.concepts.c1!.status).toBe("needs_review");
   expect(p.results[0]).toMatchObject({ outcome: "incorrect", note: "sign error", flagged: ["c1"] });
-  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c2" });
+  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c2", pending: true });
 });
 
 test("skipping flags the concept", () => {
@@ -120,7 +127,7 @@ test("a new concept reopens a finished lesson and keeps results", () => {
   const bigger = structuredClone(plan);
   bigger.lessons[0]!.concepts.push({ id: "c9", title: "New", goal: "g" });
   const p = reconcile(bigger, done);
-  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c9" });
+  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c9", pending: true });
   expect(p.concepts.c9!.status).toBe("in_progress");
   expect(p.results).toHaveLength(4);
   const q = play([next, ask("c9"), right, next], p, "l1", bigger);
@@ -131,7 +138,7 @@ test("removing the current concept moves to the next untaught one", () => {
   const smaller = structuredClone(plan);
   smaller.lessons[0]!.concepts.shift();
   const p = reconcile(smaller, play([start]));
-  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c2" });
+  expect(p.lessons.l1!.step).toEqual({ kind: "teaching", conceptId: "c2", pending: true });
 });
 
 test("a plan change that doesn't affect progress leaves it alone", () => {
@@ -151,4 +158,12 @@ test("Continue opens the unfinished current lesson, else the first unfinished on
   expect(continueLessonId(plan, done)).toBe("l2");
   const all = play([start, next, ask("c3"), right, next, ask("c3"), right, ask("c3"), right, summary], done, "l2");
   expect(continueLessonId(plan, all)).toBeNull();
+});
+
+test("a concept that hasn't been explained can't be moved past", () => {
+  refused([start], next);
+  refused([start, next, ask("c1"), right, next], next);
+  const p = play([start]);
+  const other = applyEvent(plan, p, "l1", { type: "explained", conceptId: "c2" }, today);
+  expect(other.ok && other.progress).toEqual(p);
 });

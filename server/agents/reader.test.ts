@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -131,4 +131,14 @@ test("a syllabus on its own is enough", async () => {
   runner.replies = [plan()];
   await reader.buildDraft(other);
   expect(store.readDraft(other)!.state).toBe("ready");
+});
+
+test("a broken course file doesn't stop later attempts", async () => {
+  const path = join(store.dir(slug), "course.md");
+  writeFileSync(path, "broken");
+  await expect(reader.buildDraft(slug)).rejects.toThrow(/course.md/);
+  rmSync(path);
+  runner.replies = [outline, outline, plan(lesson("a.pdf"), lesson("b.pdf"))];
+  await reader.buildDraft(slug);
+  expect(draft().state).toBe("ready");
 });

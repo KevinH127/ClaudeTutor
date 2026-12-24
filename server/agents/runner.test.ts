@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { agentEnv, failReason } from "./runner.ts";
 
-const env = { PATH: "/bin", ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t" };
+const env = { PATH: "/bin", ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", ANTHROPIC_BASE_URL: "u", CLAUDE_CODE_USE_BEDROCK: "1" };
 
 test("plan mode ignores API keys set in the shell", () => {
   expect(agentEnv("plan", env)).toEqual({ PATH: "/bin" });

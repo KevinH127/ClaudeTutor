@@ -13,7 +13,7 @@ beforeEach(() => {
   store = new CourseStore(mkdtempSync(join(tmpdir(), "tools-")));
   slug = store.create("Linear Algebra");
   store.writePlan(slug, samplePlan());
-  play({ type: "start" });
+  play({ type: "start" }, { type: "explained", conceptId: "c1" });
 });
 
 function play(...events: LessonEvent[]) {
@@ -54,7 +54,7 @@ test("advance is refused the second time in one turn", async () => {
   const { call } = turn();
   expect((await call("advance")).isError).toBe(false);
   expect((await call("advance")).isError).toBe(true);
-  expect(step()).toEqual({ kind: "teaching", conceptId: "c2" });
+  expect(step()).toEqual({ kind: "teaching", conceptId: "c2", pending: true });
 });
 
 test("advance is refused in the same turn as record_answer", async () => {

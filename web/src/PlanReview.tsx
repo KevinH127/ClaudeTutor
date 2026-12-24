@@ -21,6 +21,8 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
 
   // Edits are saved shortly after typing stops, one save at a time.
   const unsaved = useRef<PlanInput | null>(null);
+  const rev = useRef(draft.rev);
+  const inFlight = useRef(false);
   const saving = useRef<Promise<void>>(Promise.resolve());
   const save = useRef(() => {
     saving.current = saving.current
@@ -29,11 +31,14 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
         const next = unsaved.current;
         if (!next) return;
         unsaved.current = null;
+        inFlight.current = true;
         try {
-          await saveDraft(slug, next);
+          rev.current = await saveDraft(slug, next, rev.current);
         } catch (e) {
           unsaved.current ??= next;
           throw e;
+        } finally {
+          inFlight.current = false;
         }
       });
     return saving.current;
@@ -47,6 +52,13 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
     const timer = setTimeout(() => save().catch((e: Error) => setProblem(e.message)), 600);
     return () => clearTimeout(timer);
   }, [plan, save]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (unsaved.current || inFlight.current) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
   useEffect(() => () => void save().catch(() => {}), [save]);
 
   const act = async (action: () => Promise<void>, then: () => void) => {
@@ -271,7 +283,7 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
           onClick={() =>
             act(async () => {
               await save();
-              await approveDraft(slug);
+              await approveDraft(slug, rev.current);
             }, onApproved)
           }
         >

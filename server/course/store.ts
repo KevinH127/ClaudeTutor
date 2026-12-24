@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -95,6 +96,10 @@ export class CourseStore {
     writeFileSafely(this.materialPath(slug, "syllabus.md"), text);
   }
 
+  removeSyllabus(slug: string, kind: "text" | "pdf"): void {
+    rmSync(this.materialPath(slug, kind === "text" ? "syllabus.md" : "syllabus.pdf"), { force: true });
+  }
+
   readPlan(slug: string): Plan | null {
     const text = this.read(slug, "course.md");
     return text === null ? null : parsePlan(text);
@@ -127,9 +132,9 @@ export class CourseStore {
     }
   }
 
-  writeDraft(slug: string, d: Draft | null): void {
+  writeDraft(slug: string, d: Omit<Draft, "rev"> | null): void {
     const path = join(this.dir(slug), "draft.json");
-    if (d) writeFileSafely(path, JSON.stringify(d, null, 2));
+    if (d) writeFileSafely(path, JSON.stringify({ ...d, rev: randomUUID() }, null, 2));
     else rmSync(path, { force: true });
   }
 

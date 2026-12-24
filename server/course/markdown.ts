@@ -32,7 +32,7 @@ const planSchema: z.ZodType<Plan> = z.object({
 const conceptId = z.string();
 const question = z.string().nullable();
 const stepSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("teaching"), conceptId }),
+  z.object({ kind: z.literal("teaching"), conceptId, pending: z.boolean().optional() }),
   z.object({ kind: z.literal("concept_question"), conceptId, question }),
   z.object({ kind: z.literal("concept_done"), conceptId }),
   z.object({
@@ -92,7 +92,7 @@ function readBlock<T>(file: string, text: string, schema: z.ZodType<T>): T {
 
 const withBlock = (data: unknown, body: string[]) =>
   [
-    `---\n${stringify(data, { aliasDuplicateObjects: false })}---`,
+    `---\n${stringify(data, { aliasDuplicateObjects: false, lineWidth: 0 })}---`,
     "<!-- ClaudeTutor rewrites everything below this line. To change something, edit the block above. -->",
     ...body,
   ].join("\n\n") + "\n";

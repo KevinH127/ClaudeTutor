@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChatMessage, CourseView, Progress, TurnInput } from "../../shared/types.ts";
-import { getChat, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
+import { getChat, NotSentError, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { Controls } from "./Controls.tsx";
 import { PdfViewer } from "./PdfViewer.tsx";
@@ -22,7 +22,9 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [reloads, setReloads] = useState(0);
   const [place, setPlace] = useState({
     file: files[0],
     page: lesson.slides.length ? 1 : (lesson.textbook[0]?.startPage ?? 1),
@@ -53,14 +55,18 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
       stopped = true;
       clearTimeout(timer);
     };
-  }, [view.slug, lessonId, onRefresh]);
+  }, [view.slug, lessonId, onRefresh, reloads]);
 
   const send = useCallback(
-    async (input: TurnInput) => {
-      const add = (role: ChatMessage["role"], text: string, images?: string[]) =>
-        setMessages((m) => [...m, { role, text, images, at: new Date().toISOString() }]);
+    /** Returns false if the message never reached the app. */
+    async (input: TurnInput): Promise<boolean> => {
+      const add = (role: ChatMessage["role"], text: string, images?: string[]) => {
+        const message = { role, text, images, at: new Date().toISOString() };
+        setMessages((m) => [...m, message]);
+        return message;
+      };
       setError(null);
-      if ("text" in input) add("user", input.text, input.images);
+      const sent = "text" in input ? add("user", input.text, input.images) : null;
       setStreaming("");
       let reply = "";
       try {
@@ -68,15 +74,30 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           if (e.type === "text") setStreaming((reply += e.delta));
           else if (e.type === "progress") onProgress(e.progress);
           else if (e.type === "page") setPlace({ file: e.file, page: e.page });
-          else if (e.type === "error") setError(e.message);
+          else if (e.type === "error") {
+            setError(e.message);
+            setCanRetry(true);
+          }
         });
       } catch (e) {
         setError((e as Error).message);
+        setCanRetry(!(e instanceof NotSentError));
+        if (e instanceof NotSentError) {
+          setMessages((m) => m.filter((x) => x !== sent));
+          setStreaming(null);
+          // Another tab has used this lesson, so show what happened there.
+          if (e.status === 409) {
+            onRefresh();
+            setReloads((n) => n + 1);
+          }
+          return false;
+        }
       }
       if (reply.trim()) add("teacher", reply.trim());
       setStreaming(null);
+      return true;
     },
-    [view.slug, lessonId, onProgress],
+    [view.slug, lessonId, onProgress, onRefresh],
   );
 
   const photo = (name: string) => photoUrl(view.slug, lessonId, name);
@@ -93,7 +114,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
         <Chat messages={messages} streaming={streaming} photoUrl={photo} />
         {error && (
           <div className="problem" role="alert">
-            {error} {started && <button onClick={() => send({ action: "retry" })}>Try again</button>}
+            {error} {started && canRetry && <button onClick={() => send({ action: "retry" })}>Try again</button>}
           </div>
         )}
         <Controls

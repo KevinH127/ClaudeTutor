@@ -41,7 +41,6 @@ export class Reader {
 
   async buildDraft(slug: string): Promise<void> {
     if (this.running.has(slug)) throw new BusyError("Your files are already being read.");
-    this.running.add(slug);
     const { store } = this;
     const current = store.readPlan(slug);
     const old = store.readDraft(slug);
@@ -50,6 +49,7 @@ export class Reader {
     const empty = old?.plan ?? current!;
     const save = (state: Draft["state"], message: string, plan: Plan = base ?? empty) =>
       store.writeDraft(slug, { state, message, plan });
+    this.running.add(slug);
     try {
       // Saved before anything slow, so the app shows that reading has started.
       save("reading", "Opening your files");

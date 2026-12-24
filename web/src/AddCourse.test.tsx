@@ -18,9 +18,10 @@ afterEach(() => {
 });
 const pdf = (name: string) => new File(["%PDF"], name, { type: "application/pdf" });
 const build = () => screen.getByRole("button", { name: "Build the plan" });
+const onCreated = vi.fn();
 const show = (view: CourseView | null = null) => {
   const onStarted = vi.fn();
-  render(<AddCourse view={view} onStarted={onStarted} />);
+  render(<AddCourse view={view} onStarted={onStarted} onCreated={onCreated} />);
   return onStarted;
 };
 
@@ -32,7 +33,8 @@ test("needs a name and a syllabus; slides and textbook are optional", async () =
   await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("s.pdf"));
   await userEvent.click(build());
   expect(api.createCourse).toHaveBeenCalledWith("Biology");
-  expect(api.uploadFile).toHaveBeenCalledWith("bio", "syllabus", expect.any(File), false);
+  expect(api.uploadFile).toHaveBeenCalledWith("bio", "syllabus", expect.any(File), false, false);
+  expect(onCreated).toHaveBeenCalled();
   expect(api.startDraft).toHaveBeenCalledWith("bio");
   expect(onStarted).toHaveBeenCalledWith("bio");
 });
@@ -43,7 +45,7 @@ test("the syllabus can be pasted", async () => {
   await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Week 1");
   await userEvent.upload(screen.getByLabelText("Slides"), [pdf("a.pdf"), pdf("b.pdf")]);
   await userEvent.click(build());
-  expect(api.saveSyllabus).toHaveBeenCalledWith("bio", "Week 1");
+  expect(api.saveSyllabus).toHaveBeenCalledWith("bio", "Week 1", false);
   expect(api.uploadFile).toHaveBeenCalledTimes(2);
 });
 
@@ -81,7 +83,24 @@ test("a file that is already in the course asks whether to replace it", async ()
   expect(onStarted).not.toHaveBeenCalled();
   await userEvent.click(await screen.findByRole("button", { name: "Replace lecture1.pdf" }));
   await userEvent.click(update);
-  expect(api.uploadFile).toHaveBeenLastCalledWith("la", "slides", expect.any(File), true);
+  expect(api.uploadFile).toHaveBeenLastCalledWith("la", "slides", expect.any(File), true, false);
   expect(onStarted).toHaveBeenCalledWith("la");
   expect(api.createCourse).not.toHaveBeenCalled();
+});
+
+test("a corrected syllabus replaces the old one, unless both kinds are given together", async () => {
+  const view: CourseView = {
+    slug: "la", name: "LA", plan: samplePlan(), draft: null, continueLessonId: null, progress: emptyProgress(),
+    unassignedSlides: [], materials: { syllabus: true, slides: [], textbook: [] },
+  };
+  show(view);
+  await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Fixed");
+  await userEvent.click(screen.getByRole("button", { name: "Update the plan" }));
+  expect(api.saveSyllabus).toHaveBeenLastCalledWith("la", "Fixed", true);
+  cleanup();
+  show(view);
+  await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Fixed");
+  await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("s.pdf"));
+  await userEvent.click(screen.getByRole("button", { name: "Update the plan" }));
+  expect(api.saveSyllabus).toHaveBeenLastCalledWith("la", "Fixed", false);
 });

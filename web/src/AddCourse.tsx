@@ -11,9 +11,10 @@ type Item = {
   message?: string;
 };
 let nextId = 0;
+type Props = { view: CourseView | null; onStarted: (slug: string) => void; onCreated: () => void };
 
 /** Sets up a new course, or adds files to the one in `view`. */
-export function AddCourse({ view, onStarted }: { view: CourseView | null; onStarted: (slug: string) => void }) {
+export function AddCourse({ view, onStarted, onCreated }: Props) {
   const [name, setName] = useState("");
   const [syllabus, setSyllabus] = useState("");
   const [items, setItems] = useState<Item[]>([]);
@@ -41,14 +42,18 @@ export function AddCourse({ view, onStarted }: { view: CourseView | null; onStar
     try {
       setBusy("Setting up the course");
       const course = slug ?? (await createCourse(name.trim()));
+      if (!slug) onCreated();
       setSlug(course);
-      if (syllabus.trim()) await saveSyllabus(course, syllabus.trim());
+      // A corrected syllabus replaces the old one. A PDF and pasted text given together are both kept.
+      const bothKinds = syllabus.trim() !== "" && items.some((x) => x.kind === "syllabus");
+      const only = !!view?.materials.syllabus && !bothKinds;
+      if (syllabus.trim()) await saveSyllabus(course, syllabus.trim(), only);
       let stopped = false;
       for (const item of items) {
         if (item.state === "saved") continue;
         setBusy(`Adding ${item.file.name}`);
         try {
-          const state = await uploadFile(course, item.kind, item.file, item.replace);
+          const state = await uploadFile(course, item.kind, item.file, item.replace, item.kind === "syllabus" && only);
           change(item.id, { state, message: undefined });
           stopped ||= state === "exists";
         } catch (e) {
@@ -122,7 +127,7 @@ export function AddCourse({ view, onStarted }: { view: CourseView | null; onStar
         {area(
           "syllabus",
           "Syllabus PDF",
-          view?.materials.syllabus ? "Already added. Add another only to replace it." : "Include the schedule if there is one. Lessons follow its order.",
+          view?.materials.syllabus ? "Already added. A new PDF or pasted text replaces it." : "Include the schedule if there is one. Lessons follow its order.",
           [],
         )}
         <label>

@@ -18,7 +18,8 @@ export type Plan = {
 };
 
 export type Step =
-  | { kind: "teaching"; conceptId: string }
+  /** `pending` until a reply explaining the concept has finished. */
+  | { kind: "teaching"; conceptId: string; pending?: boolean }
   | { kind: "concept_question"; conceptId: string; question: string | null }
   | { kind: "concept_done"; conceptId: string }
   | { kind: "lesson_question"; number: 1 | 2; question: string | null; conceptIds: string[] }
@@ -49,12 +50,17 @@ export type Progress = {
   results: QuestionResult[];
 };
 
-export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan };
+/** `rev` changes with every save, so an out-of-date page can't overwrite newer edits. */
+export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan; rev: string };
 /** `images` are photo names, served by the lesson's photos route. */
 export type ChatMessage = { role: "user" | "teacher"; text: string; at: string; images?: string[] };
 
 export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
-export type TurnInput = { text: string; images?: string[] } | { action: "start" | "advance" | "skip" | "retry" };
+export type TurnInput =
+  | { text: string; images?: string[] }
+  | { action: "start" | "retry" }
+  /** `at` is the stepKey of the step on screen, so an out-of-date page can't move the lesson. */
+  | { action: "advance" | "skip"; at?: string };
 export type TurnEvent =
   | { type: "text"; delta: string }
   | { type: "page"; file: string; page: number }

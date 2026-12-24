@@ -49,3 +49,11 @@ test("broken files are reported by name", () => {
   expect(() => parsePlan("---\nname: x\n---\n")).toThrow(/course\.md/);
   expect(() => parseProgress("no block")).toThrow(/progress\.md/);
 });
+
+test("long text with awkward spacing survives being saved", () => {
+  const words = "Let $N = \\{1,2\\}$.  Then:\n\n  **(a)** " + "word  ".repeat(60) + "\n \nend ";
+  for (let cut = 0; cut < 40; cut++) {
+    const p = { ...samplePlan(), details: words.slice(cut) + " " + "x ".repeat(cut) };
+    expect(parsePlan(renderPlan(p))).toEqual(p);
+  }
+});

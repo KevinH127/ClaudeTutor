@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
+import { stepKey } from "../../shared/lesson.ts";
 import type { Plan, Progress, TurnInput } from "../../shared/types.ts";
+
+const MAX_PHOTOS = 5;
 
 type Props = {
   plan: Plan;
@@ -8,7 +11,8 @@ type Props = {
   running: boolean;
   /** The last message never got a reply. */
   unanswered: boolean;
-  onSend: (input: TurnInput) => void;
+  /** Resolves to false if the message never reached the app. */
+  onSend: (input: TurnInput) => Promise<boolean>;
   onOpenLesson: (id: string) => void;
   onUpload: (photo: File) => Promise<string>;
   photoUrl: (name: string) => string;
@@ -22,15 +26,16 @@ function stepButton({ plan, progress, lessonId, unanswered }: Props): { label: s
   if (unanswered) return resume;
   switch (step.kind) {
     case "teaching":
-      return { label: "I'm ready for the question", input: { action: "advance" } };
+      if (step.pending) return { label: "Teach this concept", input: { action: "retry" } };
+      return { label: "I'm ready for the question", input: { action: "advance", at: stepKey(step) } };
     case "concept_question":
     case "lesson_question":
-      return step.question === null ? resume : { label: "Skip question", input: { action: "skip" } };
+      return step.question === null ? resume : { label: "Skip question", input: { action: "skip", at: stepKey(step) } };
     case "concept_done": {
       const more = lesson.concepts.some((c) =>
         ["not_started", "in_progress"].includes(progress.concepts[c.id]?.status ?? "not_started"),
       );
-      return { label: more ? "Next concept" : "Lesson questions", input: { action: "advance" } };
+      return { label: more ? "Next concept" : "Lesson questions", input: { action: "advance", at: stepKey(step) } };
     }
     case "summary":
       return resume;
@@ -52,20 +57,25 @@ export function Controls(props: Props) {
   const next = plan.lessons.find((l) => l.id !== lessonId && progress.lessons[l.id]?.step.kind !== "done");
 
   const ready = !running && !uploading && (text.trim() !== "" || photos.length > 0);
-  const send = () => {
+  const send = async () => {
     if (!ready) return;
-    onSend(photos.length ? { text: text.trim(), images: photos } : { text: text.trim() });
     setText("");
     setPhotos([]);
+    const sent = await onSend(photos.length ? { text: text.trim(), images: photos } : { text: text.trim() });
+    if (sent) return;
+    setText(text);
+    setPhotos(photos);
   };
-  const add = async (files: Iterable<File>) => {
+  const add = async (files: File[]) => {
     setProblem(null);
     setUploading(true);
     try {
-      for (const file of files) {
+      const room = MAX_PHOTOS - photos.length;
+      for (const file of files.slice(0, room)) {
         const name = await onUpload(file);
-        setPhotos((p) => [...p, name].slice(0, 5));
+        setPhotos((p) => [...p, name]);
       }
+      if (files.length > room) setProblem("Only five photos fit in one message. Send the rest in the next one.");
     } catch (e) {
       setProblem((e as Error).message);
     }
@@ -111,7 +121,7 @@ export function Controls(props: Props) {
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            send();
+            void send();
           }}
         />
       )}

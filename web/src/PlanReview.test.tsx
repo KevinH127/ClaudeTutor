@@ -9,7 +9,7 @@ import { PlanReview } from "./PlanReview.tsx";
 
 vi.mock("./api.ts");
 beforeEach(() => {
-  vi.mocked(api.saveDraft).mockResolvedValue(undefined);
+  vi.mocked(api.saveDraft).mockImplementation(async (_s, _p, rev) => `${rev}+`);
   vi.mocked(api.approveDraft).mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -21,7 +21,7 @@ function show(over: Partial<CourseView> = {}, draft: Plan = samplePlan(), state:
   const view: CourseView = {
     slug: "la", name: "Linear Algebra", plan: null, continueLessonId: null, progress: emptyProgress(), unassignedSlides: [],
     materials: { syllabus: true, slides: ["slides/lecture1.pdf", "slides/lecture2.pdf", "slides/lecture2b.pdf"], textbook: ["textbook/lay.pdf"] },
-    draft: { state, message: state === "ready" ? "" : "The message", plan: draft }, ...over,
+    draft: { state, message: state === "ready" ? "" : "The message", plan: draft, rev: "r" }, ...over,
   };
   const props = { onApproved: vi.fn(), onChanged: vi.fn(), onAddFiles: vi.fn() };
   render(<PlanReview view={view} {...props} />);
@@ -96,4 +96,24 @@ test("shows progress while reading, and offers another try after a failure", asy
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(api.startDraft).toHaveBeenCalledWith("la");
   expect(props.onChanged).toHaveBeenCalled();
+});
+
+test("each save and the approval name the version they are based on", async () => {
+  show();
+  const title = screen.getByRole("textbox", { name: "Title of lesson 1" });
+  await userEvent.type(title, "!");
+  await expect.poll(() => vi.mocked(api.saveDraft).mock.calls.length).toBe(1);
+  await userEvent.type(title, "?");
+  await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  expect(vi.mocked(api.saveDraft).mock.calls.map((c) => c[2])).toEqual(["r", "r+"]);
+  expect(api.approveDraft).toHaveBeenCalledWith("la", "r++");
+});
+
+test("closing the browser tab warns only while an edit is unsaved", async () => {
+  const closing = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  show();
+  expect(closing()).toBe(true);
+  await userEvent.type(screen.getByRole("textbox", { name: "Title of lesson 1" }), "!");
+  expect(closing()).toBe(false);
+  await expect.poll(closing).toBe(true);
 });
