@@ -1,4 +1,5 @@
-import type { Lesson, Plan, Progress } from "../../shared/types.ts";
+import { currentStep } from "../../shared/lesson.ts";
+import type { Lesson, Plan, Progress, Review } from "../../shared/types.ts";
 
 /** The lesson's files, as paths the teacher can open. */
 function fileList(lesson: Lesson): string {
@@ -12,7 +13,10 @@ function fileList(lesson: Lesson): string {
 /** Tells the teacher what to do at the lesson's current step. */
 export function directive(plan: Plan, progress: Progress, lessonId: string): string {
   const lesson = plan.lessons.find((l) => l.id === lessonId)!;
-  const { step, recap } = progress.lessons[lessonId]!;
+  const record = progress.lessons[lessonId]!;
+  if (record.review) return reviewDirective(lesson, progress, record.review);
+  const step = currentStep(record);
+  const { recap } = record;
   const all = plan.lessons.flatMap((l) => l.concepts);
   const concept = (id: string) => all.find((c) => c.id === id)!;
   const ids = lesson.concepts.map((c) => `${c.id} = ${c.title}`).join("; ");
@@ -49,6 +53,38 @@ export function directive(plan: Plan, progress: Progress, lessonId: string): str
       return `Both lesson questions are finished. Close the lesson in two or three sentences, then call save_summary with a short note for the next lesson's teacher: what was covered, what the student found hard, and which explanations helped.`;
     case "done":
       return `This lesson is finished. Answer anything the student asks about it. If they want the next lesson, point them to the Next lesson button.`;
+  }
+}
+
+/** What to do while the student goes over a covered concept again. */
+function reviewDirective(lesson: Lesson, progress: Progress, step: Review): string {
+  const c = lesson.concepts.find((x) => x.id === step.conceptId)!;
+  const past = progress.results.filter((r) => r.lessonId === lesson.id && r.conceptIds.includes(c.id));
+  const missed = past.filter((r) => r.outcome === "incorrect" && r.flagged.includes(c.id) && r.note).map((r) => r.note);
+  const place = `The student has gone back to a concept covered earlier: "${c.title}". Their place in the lesson is saved, so don't continue the lesson.`;
+  switch (step.kind) {
+    case "teaching":
+      return [
+        `${place} ${fileList(lesson)}`,
+        step.pending
+          ? `Explain it again now, in a different way from before and with a new example. Goal: ${c.goal}.`
+          : "You have already explained it again, so just respond to the student.",
+        step.pending && missed.length && `Focus on what they got wrong: ${missed.join("; ")}.`,
+        "Then invite questions and stop. If the student says they are ready for a question, call advance.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    case "concept_question":
+      if (step.question !== null) return `${place}\n${marking(step.question, `on "${c.title}"`)}`;
+      return [
+        place,
+        `Ask exactly one new exam-style question on it by calling ask_question with conceptIds ["${c.id}"]. Then stop and wait for the answer.`,
+        past.length && `Make it clearly different from the ones already asked:\n${past.map((r) => `- ${r.question}`).join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    case "concept_done":
+      return `${place} The new question on it is finished. Answer anything the student asks. If they ask to return to the lesson, call advance.`;
   }
 }
 

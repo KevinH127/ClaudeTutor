@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { stepKey } from "../../shared/lesson.ts";
+import { currentStep, stepKey } from "../../shared/lesson.ts";
 import type { Plan, Progress, TurnInput } from "../../shared/types.ts";
 
 const MAX_PHOTOS = 5;
@@ -9,6 +9,8 @@ type Props = {
   progress: Progress;
   lessonId: string;
   running: boolean;
+  /** Rereading an earlier concept, so the lesson's own button is put away. */
+  looking?: boolean;
   /** The last message never got a reply. */
   unanswered: boolean;
   /** Resolves to false if the message never reached the app. */
@@ -18,24 +20,35 @@ type Props = {
   photoUrl: (name: string) => string;
 };
 
-function stepButton({ plan, progress, lessonId, unanswered }: Props): { label: string; input: TurnInput } | null {
+function stepButton({
+  plan,
+  progress,
+  lessonId,
+  unanswered,
+  looking,
+}: Props): { label: string; input: TurnInput } | null {
   const lesson = plan.lessons.find((l) => l.id === lessonId)!;
-  const step = progress.lessons[lessonId]?.step;
+  const record = progress.lessons[lessonId];
   const resume = { label: "Continue", input: { action: "retry" as const } };
-  if (!step) return { label: "Start lesson", input: { action: "start" } };
+  if (!record) return { label: "Start lesson", input: { action: "start" } };
+  if (looking) return null;
+  const step = currentStep(record);
+  const at = stepKey(record);
   if (unanswered) return resume;
   switch (step.kind) {
     case "teaching":
       if (step.pending) return { label: "Teach this concept", input: { action: "retry" } };
-      return { label: "I'm ready for the question", input: { action: "advance", at: stepKey(step) } };
+      if (record.review) return null; // The bar has its own button for this.
+      return { label: "I'm ready for the question", input: { action: "advance", at } };
     case "concept_question":
     case "lesson_question":
-      return step.question === null ? resume : { label: "Skip question", input: { action: "skip", at: stepKey(step) } };
+      return step.question === null ? resume : { label: "Skip question", input: { action: "skip", at } };
     case "concept_done": {
+      if (record.review) return null;
       const more = lesson.concepts.some((c) =>
         ["not_started", "in_progress"].includes(progress.concepts[c.id]?.status ?? "not_started"),
       );
-      return { label: more ? "Next concept" : "Lesson questions", input: { action: "advance", at: stepKey(step) } };
+      return { label: more ? "Next concept" : "Lesson questions", input: { action: "advance", at } };
     }
     case "summary":
       return resume;

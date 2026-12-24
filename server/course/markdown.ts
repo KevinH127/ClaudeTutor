@@ -31,10 +31,13 @@ const planSchema: z.ZodType<Plan> = z.object({
 
 const conceptId = z.string();
 const question = z.string().nullable();
-const stepSchema = z.discriminatedUnion("kind", [
+const conceptSteps = [
   z.object({ kind: z.literal("teaching"), conceptId, pending: z.boolean().optional() }),
   z.object({ kind: z.literal("concept_question"), conceptId, question }),
   z.object({ kind: z.literal("concept_done"), conceptId }),
+] as const;
+const stepSchema = z.discriminatedUnion("kind", [
+  ...conceptSteps,
   z.object({
     kind: z.literal("lesson_question"),
     number: z.union([z.literal(1), z.literal(2)]),
@@ -50,6 +53,7 @@ const progressSchema: z.ZodType<Progress> = z.object({
     z.string(),
     z.object({
       step: stepSchema,
+      review: z.discriminatedUnion("kind", conceptSteps).optional(),
       recap: z.array(z.string()),
       sessionId: z.string().nullable(),
       summary: z.string().nullable(),

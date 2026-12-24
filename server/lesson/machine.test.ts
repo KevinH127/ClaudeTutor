@@ -167,3 +167,70 @@ test("a concept that hasn't been explained can't be moved past", () => {
   const other = applyEvent(plan, p, "l1", { type: "explained", conceptId: "c2" }, today);
   expect(other.ok && other.progress).toEqual(p);
 });
+
+const goBack = (conceptId: string, how: "explain" | "question"): LessonEvent => ({ type: "review", conceptId, how });
+const back: LessonEvent = { type: "back" };
+const explained: LessonEvent = { type: "explained", conceptId: "c1" };
+/** c1 was answered wrong, and c2's question is waiting. */
+const waiting = [start, next, ask("c1"), wrong, next, next, ask("c2")];
+
+test("going back to a concept keeps your place, even with a question waiting", () => {
+  const before = play(waiting);
+  const during = play([goBack("c1", "explain"), explained, next, ask("c1"), right], before);
+  expect(during.lessons.l1!.step).toEqual(before.lessons.l1!.step);
+  expect(during.lessons.l1!.review).toEqual({ kind: "concept_done", conceptId: "c1" });
+  const after = play([back], during);
+  expect(after.lessons.l1!.review).toBeUndefined();
+  expect(after.lessons.l1!.step).toEqual(before.lessons.l1!.step);
+  expect(after.concepts.c2).toEqual(before.concepts.c2);
+});
+
+test("a new question on an old concept decides whether it still needs review", () => {
+  const p = play(waiting);
+  expect(p.concepts.c1!.status).toBe("needs_review");
+  const fixed = play([goBack("c1", "question"), ask("c1"), right], p);
+  expect(fixed.concepts.c1!.status).toBe("taught");
+  expect(fixed.results.at(-1)).toMatchObject({ scope: "concept", conceptIds: ["c1"], outcome: "correct" });
+  expect(play([goBack("c1", "question"), ask("c1"), wrong], fixed).concepts.c1!.status).toBe("needs_review");
+});
+
+test.each([["skipping", skip], ["leaving", back], ["asking for an explanation during", goBack("c1", "explain")]])(
+  "%s a new question doesn't count against the concept", (_name, event) => {
+    const p = play([start, next, ask("c1"), right, next, goBack("c1", "question"), ask("c1"), event]);
+    expect(p.concepts.c1!.status).toBe("taught");
+    expect(p.results.at(-1)).toMatchObject({ outcome: "skipped", flagged: [] });
+  });
+
+test("only covered concepts of this lesson can be gone back to", () => {
+  refused([start], goBack("c1", "explain"));
+  refused([start, next, ask("c1"), right], goBack("c2", "question"));
+  refused([start, next, ask("c1"), right], goBack("c3", "explain"));
+  refused([start], back);
+});
+
+test("a finished lesson can be gone back to, and stays finished", () => {
+  const p = play([goBack("c1", "question"), ask("c1"), wrong], play(fullLesson));
+  expect(p.lessons.l1!.step.kind).toBe("done");
+  expect(play([back], p).lessons.l1!.review).toBeUndefined();
+});
+
+test("moving on after a new question returns to the lesson", () => {
+  const p = play([...waiting, goBack("c1", "question"), ask("c1"), right, next]);
+  expect(p.lessons.l1!.review).toBeUndefined();
+  expect(p.lessons.l1!.step).toMatchObject({ kind: "concept_question", conceptId: "c2", question: "Q?" });
+});
+
+test("a concept missed again isn't cleared by a recap already planned for another lesson", () => {
+  let p = play([start, next, ask("c1"), wrong, next, next, ask("c2"), right, next, ask("c1", "c2"), right, ask("c2"), right, summary]);
+  p = play([start], p, "l2");
+  expect(p.lessons.l2!.recap).toEqual(["c1"]);
+  p = play([goBack("c1", "question"), ask("c1"), wrong], p);
+  p = play([next], p, "l2");
+  expect(p.concepts.c1!.status).toBe("needs_review");
+});
+
+test("a plan change that removes a concept also ends going back to it", () => {
+  const changed = structuredClone(plan);
+  changed.lessons[0]!.concepts.shift();
+  expect(reconcile(changed, play([...waiting, goBack("c1", "explain")])).lessons.l1!.review).toBeUndefined();
+});

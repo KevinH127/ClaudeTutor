@@ -2,6 +2,8 @@
 
 A private study app that runs on this Mac. It teaches your courses one concept at a time, using Claude.
 
+To go back to a concept you've covered, click it in the course list on the left. You can reread it, have it explained again, or get a new question. Your place in the lesson is kept.
+
 ## Starting it
 
 Double-click `start.command`. It opens the app in your browser at http://127.0.0.1:4317. Keep the Terminal window open while you study; closing it stops the app. Your progress is saved as you go.

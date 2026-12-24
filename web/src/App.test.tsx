@@ -218,3 +218,64 @@ test("a lesson without slides has no slides button", async () => {
   await screen.findByText("Welcome");
   expect(screen.queryByRole("button", { name: /slides/ })).toBeNull();
 });
+
+const secondConcept = (): Progress => ({
+  ...progressAt({ kind: "teaching", conceptId: "c2" }),
+  concepts: { c1: { status: "needs_review", date: null }, c2: { status: "in_progress", date: null } },
+});
+
+test("rereading an old concept uses nothing, and going back returns to the lesson", async () => {
+  courses.A = course("A", secondConcept());
+  messages = [{ role: "teacher", text: "Welcome", at: "1", step: "teaching/c1" }, { role: "teacher", text: "Second", at: "2", step: "teaching/c2" }];
+  render(<App />);
+  await open("A");
+  await screen.findByText("Second");
+  await open("1.1 What an eigenvector is");
+  expect(screen.getByText("Looking back at 1.1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "I'm ready for the question" })).toBeNull();
+  await open("Back to 1.2");
+  expect(screen.queryByText("Looking back at 1.1")).toBeNull();
+  expect(screen.getByRole("button", { name: "I'm ready for the question" })).toBeInTheDocument();
+  expect(api.sendTurn).not.toHaveBeenCalled();
+});
+
+test("a new question on an old concept, then back to the lesson", async () => {
+  courses.A = course("A", secondConcept());
+  const during = secondConcept();
+  during.lessons.l1!.review = { kind: "concept_done", conceptId: "c1" };
+  vi.mocked(api.sendTurn).mockImplementation(async (_s, _l, input, onEvent) => {
+    onEvent({ type: "progress", progress: "action" in input && input.action === "back" ? secondConcept() : during });
+  });
+  render(<App />);
+  await open("A");
+  await open("1.1 What an eigenvector is");
+  await open("New question");
+  expect(vi.mocked(api.sendTurn).mock.calls[0]![2]).toEqual({ action: "review", conceptId: "c1", how: "question", at: "teaching/c2" });
+  expect(await screen.findByText("Going over 1.1 again")).toBeInTheDocument();
+  await open("Back to 1.2");
+  expect(vi.mocked(api.sendTurn).mock.calls[1]![2]).toEqual({ action: "back", at: "review/concept_done/c1" });
+  await expect.poll(() => screen.queryByText("Going over 1.1 again")).toBeNull();
+});
+
+test("a message left unanswered while going back isn't offered again in the lesson", async () => {
+  courses.A = course("A", secondConcept());
+  messages = [{ role: "user", text: "about c1", at: "1", step: "review/concept_question/c1" }];
+  render(<App />);
+  await open("A");
+  await screen.findByText("about c1");
+  expect(await screen.findByRole("button", { name: "I'm ready for the question" })).toBeInTheDocument();
+});
+
+test("Continue ends rereading, and so does opening another course", async () => {
+  courses.A = course("A", secondConcept());
+  render(<App />);
+  await open("A");
+  await open("1.1 What an eigenvector is");
+  await open("Continue");
+  expect(screen.queryByText("Looking back at 1.1")).toBeNull();
+  await open("1.1 What an eigenvector is");
+  await open("B");
+  await open("A");
+  await screen.findByText("Welcome");
+  expect(screen.queryByText("Looking back at 1.1")).toBeNull();
+});

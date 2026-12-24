@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Progress, Step } from "../../shared/types.ts";
-import { samplePlan } from "../testing/fixtures.ts";
+import { emptyProgress, samplePlan } from "../testing/fixtures.ts";
 import { CourseFileError, parsePlan, parseProgress, renderPlan, renderProgress } from "./markdown.ts";
 
 const plan = samplePlan();
@@ -56,4 +56,13 @@ test("long text with awkward spacing survives being saved", () => {
     const p = { ...samplePlan(), details: words.slice(cut) + " " + "x ".repeat(cut) };
     expect(parsePlan(renderPlan(p))).toEqual(p);
   }
+});
+
+test("a concept being gone over again is kept in progress.md", () => {
+  const p = emptyProgress();
+  p.lessons.l1 = {
+    step: { kind: "teaching", conceptId: "c2" }, review: { kind: "concept_question", conceptId: "c1", question: "Q\n---\n" },
+    recap: [], sessionId: null, summary: null,
+  };
+  expect(parseProgress(renderProgress(p, samplePlan()))).toEqual(p);
 });

@@ -52,3 +52,14 @@ test("a plan waiting for review can be opened, without blocking lessons", async 
   await userEvent.click(screen.getByRole("button", { name: "Review new plan" }));
   expect(onReview).toHaveBeenCalled();
 });
+
+test("covered and current concepts can be opened, later ones can't", async () => {
+  const onOpenConcept = vi.fn();
+  const later = structuredClone(view);
+  later.plan!.lessons[0]!.concepts.push({ id: "c9", title: "Later", goal: "" });
+  render(<Sidebar courses={courses} view={later} lessonId="l1" onOpenCourse={vi.fn()} onOpenLesson={vi.fn()} onOpenConcept={onOpenConcept} />);
+  await userEvent.click(screen.getByRole("button", { name: "1.1 What an eigenvector is" }));
+  expect(onOpenConcept).toHaveBeenCalledWith("c1");
+  expect(screen.getByRole("button", { name: "1.2 Characteristic polynomial" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "1.3 Later" })).toBeNull();
+});

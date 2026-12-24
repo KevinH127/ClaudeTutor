@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { stepKey } from "../../shared/lesson.ts";
+import { currentStep, isOpen, stepKey } from "../../shared/lesson.ts";
 import type { FailReason, Plan, Progress, TurnEvent, TurnInput } from "../../shared/types.ts";
 import type { AgentOutcome, AgentRunner } from "../agents/runner.ts";
 import { teacherTools } from "../agents/teacherTools.ts";
@@ -7,7 +7,7 @@ import { NotFoundError, type CourseStore } from "../course/store.ts";
 import type { Settings } from "../settings.ts";
 import { today } from "./date.ts";
 import { directive } from "./directive.ts";
-import { applyEvent } from "./machine.ts";
+import { applyEvent, type LessonEvent } from "./machine.ts";
 
 type Message = { text: string; images: string[] };
 
@@ -56,8 +56,8 @@ export class LessonService {
     if (!plan?.lessons.some((l) => l.id === lessonId)) throw new NotFoundError("That lesson isn't in the plan.");
     const key = `${slug}/${lessonId}`;
     if (this.running.has(key)) throw new BusyError();
-    const step = this.store.readProgress(slug).lessons[lessonId]?.step;
-    if ("at" in input && input.at && (!step || stepKey(step) !== input.at)) throw new OutdatedError();
+    const place = this.store.readProgress(slug).lessons[lessonId];
+    if ("at" in input && input.at && (!place || stepKey(place) !== input.at)) throw new OutdatedError();
     this.running.add(key);
     try {
       await this.runTurn(slug, lessonId, input, emit);
@@ -74,24 +74,26 @@ export class LessonService {
     let message: Message | null = null;
 
     if ("text" in input) {
-      if (!store.readProgress(slug).lessons[lessonId]) throw new Error("Start the lesson first.");
+      const place = store.readProgress(slug).lessons[lessonId];
+      if (!place) throw new Error("Start the lesson first.");
       message = { text: input.text, images: input.images ?? [] };
       if (!message.images.every((name) => existsSync(store.photoPath(slug, lessonId, name))))
         throw new Error("That photo is missing. Add it again.");
       const images = message.images.length ? { images: message.images } : {};
-      store.appendChat(slug, lessonId, { role: "user", text: message.text, at: new Date().toISOString(), ...images });
+      store.appendChat(slug, lessonId, { role: "user", text: message.text, at: new Date().toISOString(), step: stepKey(place), ...images });
     } else if (input.action === "retry") {
-      // A message left without a full reply is sent again.
+      // A message left without a full reply is sent again, unless the student has since gone somewhere else.
+      const place = store.readProgress(slug).lessons[lessonId];
       const last = store.readChat(slug, lessonId).findLast((m) => !m.cut);
-      if (last?.role === "user") message = { text: last.text, images: last.images ?? [] };
+      if (last?.role === "user" && place && isOpen(last, place)) message = { text: last.text, images: last.images ?? [] };
     } else {
       const progress = store.readProgress(slug);
       const alreadyStarted = input.action === "start" && progress.lessons[lessonId] !== undefined;
-      const result = applyEvent(store.readPlan(slug)!, progress, lessonId, { type: input.action }, today());
+      const result = applyEvent(store.readPlan(slug)!, progress, lessonId, eventFor(input), today());
       if (!result.ok) return emit({ type: "error", reason: "other", message: result.reason });
       store.writeProgress(slug, result.progress);
       emit({ type: "progress", progress: result.progress });
-      if (alreadyStarted) return;
+      if (alreadyStarted || input.action === "back") return;
     }
 
     const current = store.readProgress(slug);
@@ -105,7 +107,8 @@ export class LessonService {
     // The concept this reply is about, which changes if the teacher moves the lesson on.
     let teaching: string | null = null;
     const follow = (p: Progress) => {
-      const step = p.lessons[lessonId]?.step;
+      const place = p.lessons[lessonId];
+      const step = place && currentStep(place);
       teaching = step?.kind === "teaching" ? step.conceptId : null;
     };
     follow(current);
@@ -149,7 +152,8 @@ export class LessonService {
       // Once a reply has moved the lesson on, the student's message is dealt with and must not be sent again.
       const cut = failed && !moved;
       const text = reply.trim() || (failed && moved ? "*This reply was interrupted.*" : "");
-      if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString(), ...(cut ? { cut } : {}) });
+      const step = stepKey(store.readProgress(slug).lessons[lessonId]!);
+      if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString(), step, ...(cut ? { cut } : {}) });
     }
   }
 
@@ -216,7 +220,8 @@ export class LessonService {
 
   private markExplained(slug: string, lessonId: string, conceptId: string, emit: (e: TurnEvent) => void) {
     const progress = this.store.readProgress(slug);
-    const step = progress.lessons[lessonId]?.step;
+    const place = progress.lessons[lessonId];
+    const step = place && currentStep(place);
     if (step?.kind !== "teaching" || !step.pending) return;
     const result = applyEvent(this.store.readPlan(slug)!, progress, lessonId, { type: "explained", conceptId }, today());
     if (!result.ok) return;
@@ -225,9 +230,15 @@ export class LessonService {
   }
 
   private stepUnfinished(slug: string, lessonId: string): boolean {
-    const step = this.store.readProgress(slug).lessons[lessonId]!.step;
+    const step = currentStep(this.store.readProgress(slug).lessons[lessonId]!);
     return step.kind === "summary" || ("question" in step && step.question === null);
   }
+}
+
+function eventFor(input: Exclude<TurnInput, { text: string }>): LessonEvent {
+  return input.action === "review"
+    ? { type: "review", conceptId: input.conceptId, how: input.how }
+    : { type: input.action as "start" | "advance" | "skip" | "back" };
 }
 
 /** What a teacher in a new chat needs to know about the course so far. */

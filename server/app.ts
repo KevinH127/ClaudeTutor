@@ -47,7 +47,13 @@ const turnInput = z.union([
     .strictObject({ text: z.string().trim(), images: z.array(z.string().regex(/^[a-f0-9-]+\.jpg$/)).max(5).optional() })
     .refine((m) => m.text || m.images?.length),
   z.strictObject({ action: z.enum(["start", "retry"]) }),
-  z.strictObject({ action: z.enum(["advance", "skip"]), at: z.string().optional() }),
+  z.strictObject({ action: z.enum(["advance", "skip", "back"]), at: z.string().optional() }),
+  z.strictObject({
+    action: z.literal("review"),
+    conceptId: z.string(),
+    how: z.enum(["explain", "question"]),
+    at: z.string().optional(),
+  }),
 ]);
 
 export function createApp({ store, runner, settings, status, usage }: AppDeps): express.Express {

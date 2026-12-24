@@ -37,15 +37,17 @@ export type QuestionResult = {
   flagged: string[];
   date: string;
 };
-export type LessonProgress = {
+export type LessonRecord = {
   step: Step;
+  /** An earlier concept being gone over again. `step` keeps the student's place in the lesson. */
+  review?: Review;
   recap: string[];
   sessionId: string | null;
   summary: string | null;
 };
 export type Progress = {
   currentLessonId: string | null;
-  lessons: Record<string, LessonProgress>;
+  lessons: Record<string, LessonRecord>;
   concepts: Record<string, { status: ConceptStatus; date: string | null }>;
   results: QuestionResult[];
 };
@@ -53,6 +55,7 @@ export type Progress = {
 /** `rev` changes with every save, so an out-of-date page can't overwrite newer edits. */
 export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan; rev: string };
 /** `images` are photo names, served by the lesson's photos route. */
+export type Review = Extract<Step, { conceptId: string }>;
 export type ChatMessage = {
   role: "user" | "teacher";
   text: string;
@@ -60,6 +63,8 @@ export type ChatMessage = {
   images?: string[];
   /** A reply that stopped partway. */
   cut?: boolean;
+  /** The stepKey of the student's place when this was sent, or when the reply ended. */
+  step?: string;
 };
 
 export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
@@ -67,7 +72,8 @@ export type TurnInput =
   | { text: string; images?: string[] }
   | { action: "start" | "retry" }
   /** `at` is the stepKey of the step on screen, so an out-of-date page can't move the lesson. */
-  | { action: "advance" | "skip"; at?: string };
+  | { action: "advance" | "skip" | "back"; at?: string }
+  | { action: "review"; conceptId: string; how: "explain" | "question"; at?: string };
 export type TurnEvent =
   | { type: "text"; delta: string }
   | { type: "page"; file: string; page: number }

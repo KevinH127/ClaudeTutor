@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { asksQuestion } from "../../shared/lesson.ts";
 import type { ChatMessage } from "../../shared/types.ts";
 import { Diagram } from "./Diagram.tsx";
 
@@ -35,8 +36,6 @@ const TeacherText = memo(({ text, drafting = false }: { text: string; drafting?:
   </div>
 ));
 
-const plain = (text: string) => text.replace(/\s+/g, " ").trim();
-
 function Block({ who, at, className, children }: { who: string; at?: string; className: string; children: ReactNode }) {
   const time = at ? new Date(at) : null;
   return (
@@ -56,19 +55,31 @@ type Props = {
   messages: ChatMessage[];
   /** Exam questions asked in this lesson, so the messages asking them stand out. */
   questions?: string[];
+  /** The topic heading above each message and then the reply being written, where the topic changes. */
+  headings?: (string | null)[];
+  /** A message to go to. Goes back to the latest one when this becomes null. */
+  jump?: { index: number; n: number } | null;
   /** The reply being written now, or null when there is none. */
   streaming: string | null;
   photoUrl: (name: string) => string;
 };
 
-export function Chat({ messages, questions = [], streaming, photoUrl }: Props) {
+export function Chat({ messages, questions = [], headings = [], jump = null, streaming, photoUrl }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
-  const asks = (text: string) => questions.some((q) => plain(text).includes(plain(q)));
+  const asks = (text: string) => questions.some((q) => asksQuestion({ text }, q));
   const look = (text: string) =>
     asks(text) ? { who: "Exam question", className: "teacher asks" } : { who: "Tutor", className: "teacher" };
 
+  /** Puts the top of a message, with its heading, at the top of the chat. */
+  const goTo = (message: HTMLElement | undefined) => {
+    if (!message) return;
+    const before = message.previousElementSibling as HTMLElement | null;
+    const top = before?.matches(".topic") ? before : message;
+    box.current!.scrollTop = top.offsetTop - 12;
+  };
+  const heading = (i: number) => headings[i] && <h3 className="topic">{headings[i]}</h3>;
   const measure = () => {
     const b = box.current!;
     setBehind(b.scrollHeight - b.scrollTop - b.clientHeight > 80);
@@ -79,11 +90,19 @@ export function Chat({ messages, questions = [], streaming, photoUrl }: Props) {
   }, [busy]);
   // Follows new messages, but stops at the top of a long one so it can be read from its start.
   useEffect(() => {
-    const b = box.current!;
-    const last = b.querySelector<HTMLElement>(".message:last-of-type");
-    if (following.current && last) b.scrollTop = Math.min(b.scrollHeight - b.clientHeight, last.offsetTop - 12);
+    if (following.current) goTo([...box.current!.querySelectorAll<HTMLElement>(".message")].at(-1));
     measure();
   }, [messages, streaming]);
+
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (!jump && !jumped.current) return;
+    jumped.current = jump !== null;
+    following.current = jump === null;
+    const all = [...box.current!.querySelectorAll<HTMLElement>(".message")];
+    goTo(jump ? all[jump.index] : all.at(-1));
+    measure();
+  }, [jump?.n, jump?.index]);
 
   return (
     <div className="chat-area">
@@ -95,22 +114,26 @@ export function Chat({ messages, questions = [], streaming, photoUrl }: Props) {
         onTouchMove={() => (following.current = false)}
         onScroll={measure}
       >
-        {messages.map((m, i) =>
-          m.role === "teacher" ? (
-            <Block key={i} at={m.at} {...look(m.text)}>
-              <TeacherText text={m.text} />
-            </Block>
-          ) : (
-            <Block key={i} who="You" at={m.at} className="student">
-              {m.images?.map((name) => (
-                <a key={name} href={photoUrl(name)} target="_blank">
-                  <img alt="Your photo" src={photoUrl(name)} />
-                </a>
-              ))}
-              {m.text && <p>{m.text}</p>}
-            </Block>
-          ),
-        )}
+        {messages.map((m, i) => (
+          <Fragment key={i}>
+            {heading(i)}
+            {m.role === "teacher" ? (
+              <Block at={m.at} {...look(m.text)}>
+                <TeacherText text={m.text} />
+              </Block>
+            ) : (
+              <Block who="You" at={m.at} className="student">
+                {m.images?.map((name) => (
+                  <a key={name} href={photoUrl(name)} target="_blank">
+                    <img alt="Your photo" src={photoUrl(name)} />
+                  </a>
+                ))}
+                {m.text && <p>{m.text}</p>}
+              </Block>
+            )}
+          </Fragment>
+        ))}
+        {streaming !== null && heading(messages.length)}
         {streaming && (
           <Block {...look(streaming)}>
             <TeacherText text={streaming} drafting />
@@ -123,7 +146,12 @@ export function Chat({ messages, questions = [], streaming, photoUrl }: Props) {
         )}
       </div>
       {behind && (
-        <button className="latest" aria-label="Go to the latest message" title="Go to the latest message" onClick={() => box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: "smooth" })}>
+        <button
+          className="latest"
+          aria-label="Go to the latest message"
+          title="Go to the latest message"
+          onClick={() => box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: "smooth" })}
+        >
           ↓
         </button>
       )}

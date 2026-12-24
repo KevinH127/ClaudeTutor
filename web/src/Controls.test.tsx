@@ -112,3 +112,20 @@ test("says so when more than five photos are added", async () => {
   expect(await screen.findByText(/five photos/)).toBeInTheDocument();
   expect(onUpload).toHaveBeenCalledTimes(5);
 });
+
+const reviewing = (review: Progress["lessons"][string]["review"]): Progress => {
+  const p = at({ kind: "teaching", conceptId: "c2" }, { c1: taught });
+  p.lessons.l1!.review = review;
+  return p;
+};
+test.each<[string, Progress, string | null]>([
+  ["explained", reviewing({ kind: "teaching", conceptId: "c1" }), null],
+  ["explanation never arrived", reviewing({ kind: "teaching", conceptId: "c1", pending: true }), "Teach this concept"],
+  ["question open", reviewing({ kind: "concept_question", conceptId: "c1", question: "Q" }), "Skip question"],
+  ["question never arrived", reviewing({ kind: "concept_question", conceptId: "c1", question: null }), "Continue"],
+  ["question finished", reviewing({ kind: "concept_done", conceptId: "c1" }), null],
+])("while going over a concept again, %s: only the button the bar doesn't have", (_name, progress, label) => {
+  show(progress);
+  const names = screen.getAllByRole("button").map((b) => b.textContent);
+  expect(names).toEqual(["Attach photo", ...(label ? [label] : []), "Send"]);
+});

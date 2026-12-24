@@ -292,3 +292,74 @@ test.each(["Correct. Next:", undefined])("an answer that was recorded before a r
   expect(lesson().step).toMatchObject({ number: 2, question: "Second?" });
   expect(store.readProgress(slug).results).toHaveLength(1);
 });
+
+/** c1 is taught and c2's question is waiting. */
+function atSecondQuestion() {
+  const p = store.readProgress(slug);
+  p.currentLessonId = "l1";
+  p.concepts = { c1: { status: "needs_review", date: null }, c2: { status: "in_progress", date: null } };
+  p.results = [{ lessonId: "l1", conceptIds: ["c1"], scope: "concept", question: "Old Q", outcome: "incorrect", note: "forgot v is nonzero", flagged: ["c1"], date: "2026-12-23" }];
+  p.lessons.l1 = { step: { kind: "concept_question", conceptId: "c2", question: "Main Q" }, recap: [], sessionId: "s", summary: null };
+  store.writeProgress(slug, p);
+}
+
+test("going back explains the old concept again, knowing what went wrong", async () => {
+  atSecondQuestion();
+  await send({ action: "review", conceptId: "c1", how: "explain", at: "concept_question/c2" }, { text: "Another way to see it" });
+  const { prompt } = runner.requests[0]!;
+  expect(prompt).toContain("What an eigenvector is");
+  expect(prompt).toContain("forgot v is nonzero");
+  expect(prompt).not.toContain("Main Q");
+  expect(lesson().review).toEqual({ kind: "teaching", conceptId: "c1" });
+  expect(store.readChat(slug, "l1").at(-1)!.step).toBe("review/teaching/c1");
+});
+
+test("a new question on an old concept avoids earlier ones, and returning needs no reply from Claude", async () => {
+  atSecondQuestion();
+  await send({ action: "review", conceptId: "c1", how: "question" }, { calls: [asks] });
+  expect(runner.requests[0]!.prompt).toContain("Old Q");
+  await send({ text: "my answer" }, { text: "Right.", calls: [correct] });
+  expect(store.readProgress(slug).concepts.c1!.status).toBe("taught");
+  const events = await send({ action: "back", at: "review/concept_done/c1" });
+  expect(events.map((e) => e.type)).toEqual(["progress", "end"]);
+  expect(lesson().step).toMatchObject({ question: "Main Q" });
+  expect(runner.requests).toHaveLength(2);
+});
+
+test("an unanswered message from going back is never sent as the answer to the lesson's question", async () => {
+  atSecondQuestion();
+  await send({ action: "review", conceptId: "c1", how: "question" }, { calls: [asks] });
+  await send({ text: "answer about c1" }, limit);
+  await send({ action: "back" });
+  await send({ action: "retry" }, { text: "Take your time." });
+  expect(runner.requests.at(-1)!.prompt).not.toContain("answer about c1");
+});
+
+test("a page showing another place can't start or end going back", async () => {
+  atSecondQuestion();
+  await expect(send({ action: "review", conceptId: "c1", how: "explain", at: "teaching/c2" })).rejects.toThrow(BusyError);
+  await send({ action: "review", conceptId: "c1", how: "explain" }, { text: "Again" });
+  await expect(send({ action: "skip", at: "concept_question/c2" })).rejects.toThrow(BusyError);
+});
+
+test("a new explanation that never arrived can be asked for again, without losing the lesson's place", async () => {
+  atSecondQuestion();
+  await send({ action: "review", conceptId: "c1", how: "explain" }, limit);
+  expect(lesson().review).toEqual({ kind: "teaching", conceptId: "c1", pending: true });
+  await send({ action: "retry" }, { text: "Another way" });
+  expect(runner.requests[1]!.prompt).toContain("in a different way from before");
+  expect(lesson().review).toEqual({ kind: "teaching", conceptId: "c1" });
+  await send({ action: "back" });
+  expect(lesson().step).toMatchObject({ kind: "concept_question", conceptId: "c2", question: "Main Q" });
+});
+
+test("the student can ask for the question or to return by typing", async () => {
+  atSecondQuestion();
+  await send({ action: "review", conceptId: "c1", how: "explain" }, { text: "Again" });
+  await send({ text: "ready for a question" }, { calls: [{ name: "advance" }, asks] });
+  expect(lesson().review).toMatchObject({ kind: "concept_question", question: "Q?" });
+  await send({ text: "answer" }, { text: "Right", calls: [correct] });
+  await send({ text: "back to the lesson" }, { text: "Welcome back", calls: [{ name: "advance" }] });
+  expect(lesson().review).toBeUndefined();
+  expect(lesson().step).toMatchObject({ question: "Main Q" });
+});

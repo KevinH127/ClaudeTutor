@@ -15,6 +15,8 @@ export function App() {
   const [view, setView] = useState<CourseView | null>(null);
   const [lessonId, setLessonId] = useState<string | null>(null);
   const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
+  /** The concept last picked in the sidebar. `n` tells two clicks on the same one apart. */
+  const [look, setLook] = useState<{ conceptId: string; n: number } | null>(null);
   const [replies, setReplies] = useState(0);
   const [listOpen, toggleList] = useOpen("course-list");
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +30,7 @@ export function App() {
   // Opening a review again would drop edits that are still being saved.
   const reviewing = screen === "review" && view?.draft?.state === "ready";
   const openCourse = (slug: string) => {
+    setLook(null);
     setError(null);
     getCourse(slug).then((v) => {
       setView(v);
@@ -48,6 +51,7 @@ export function App() {
     [slug],
   );
 
+  const endLook = useCallback(() => setLook(null), []);
   const countReply = useCallback(() => setReplies((n) => n + 1), []);
 
   const reading = view?.draft?.state === "reading";
@@ -58,6 +62,7 @@ export function App() {
   }, [reading, refresh]);
 
   const openLesson = (id: string) => {
+    setLook(null);
     setLessonId(id);
     setScreen("lesson");
   };
@@ -72,7 +77,15 @@ export function App() {
   const reopenReview = () => view && !reviewing && openReview(view.slug);
 
   let main;
-  if (screen === "add") main = <AddCourse key={view?.slug ?? "new"} view={view} onStarted={openReview} onCreated={() => getCourses().then(setCourses, report)} />;
+  if (screen === "add")
+    main = (
+      <AddCourse
+        key={view?.slug ?? "new"}
+        view={view}
+        onStarted={openReview}
+        onCreated={() => getCourses().then(setCourses, report)}
+      />
+    );
   else if (screen === "review" && view?.draft)
     main = (
       <PlanReview
@@ -93,9 +106,14 @@ export function App() {
         onOpenLesson={openLesson}
         onRefresh={refresh}
         onReplied={countReply}
+        look={look}
+        onLookEnd={endLook}
       />
     );
-  else main = <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>;
+  else
+    main = (
+      <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>
+    );
 
   return (
     <div className={listOpen ? "app" : "app list-closed"}>
@@ -108,6 +126,7 @@ export function App() {
             if (!(reviewing && !view.plan && slug === view.slug)) openCourse(slug);
           }}
           onOpenLesson={openLesson}
+          onOpenConcept={(conceptId) => setLook((l) => ({ conceptId, n: (l?.n ?? 0) + 1 }))}
           onAddCourse={() => {
             setView(null);
             setLessonId(null);
@@ -139,9 +158,7 @@ export function App() {
           <p className="problem">Poppler isn't installed, so Claude can't read PDFs. Run: brew install poppler</p>
         )}
         {error && <p className="problem">{error}</p>}
-        <div className="panes">
-          {main}
-        </div>
+        <div className="panes">{main}</div>
       </div>
     </div>
   );

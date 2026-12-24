@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { conceptQuestions, conceptStart, isOpen, stepKey, topicHeadings } from "../../shared/lesson.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage, CourseView, Progress, TurnInput } from "../../shared/types.ts";
 import { getChat, NotSentError, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { useOpen } from "./useOpen.ts";
 import { Divider } from "./Divider.tsx";
 import { LessonProgress } from "./LessonProgress.tsx";
+import { LookBack } from "./LookBack.tsx";
 import { Controls } from "./Controls.tsx";
 import { PdfViewer } from "./PdfViewer.tsx";
 
@@ -17,12 +19,19 @@ type Props = {
   onRefresh: () => void;
   /** Called when a reply has finished. */
   onReplied: () => void;
+  /** The concept picked in the sidebar, if any. */
+  look: { conceptId: string; n: number } | null;
+  onLookEnd: () => void;
 };
 
 /** One lesson. Rendered with a key, so each lesson gets a fresh copy. */
-export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh, onReplied }: Props) {
+export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh, onReplied, look, onLookEnd }: Props) {
   const plan = view.plan!;
   const lesson = plan.lessons.find((l) => l.id === lessonId)!;
+  const record = view.progress.lessons[lessonId];
+  /** The latest place in the lesson, also while a reply is changing it. */
+  const latest = useRef(record);
+  latest.current = record;
   const files = [...lesson.slides, ...new Set(lesson.textbook.map((t) => t.file))];
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState<string | null>(null);
@@ -70,11 +79,18 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
     /** Returns false if the message never reached the app. */
     async (input: TurnInput): Promise<boolean> => {
       const add = (role: ChatMessage["role"], text: string, more: Partial<ChatMessage> = {}) => {
-        const message = { role, text, at: new Date().toISOString(), ...more };
+        const message = {
+          role,
+          text,
+          at: new Date().toISOString(),
+          step: latest.current && stepKey(latest.current),
+          ...more,
+        };
         setMessages((m) => [...m, message]);
         return message;
       };
       setError(null);
+      onLookEnd();
       const sent = "text" in input ? add("user", input.text, { images: input.images }) : null;
       setStreaming("");
       let reply = "";
@@ -85,9 +101,9 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           if (e.type === "text") setStreaming((reply += e.delta));
           else if (e.type === "progress") {
             moved = true;
+            latest.current = e.progress.lessons[lessonId];
             onProgress(e.progress);
-          }
-          else if (e.type === "page") setPlace({ file: e.file, page: e.page });
+          } else if (e.type === "page") setPlace({ file: e.file, page: e.page });
           else if (e.type === "error") {
             cut = true;
             setError(e.message);
@@ -114,34 +130,66 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
       onReplied();
       return true;
     },
-    [view.slug, lessonId, onProgress, onRefresh, onReplied],
+    [view.slug, lessonId, onProgress, onRefresh, onReplied, onLookEnd],
   );
 
   const photo = (name: string) => photoUrl(view.slug, lessonId, name);
-  const step = view.progress.lessons[lessonId]?.step;
   const questions = view.progress.results.filter((r) => r.lessonId === lessonId).map((r) => r.question);
-  if (step && "question" in step && step.question) questions.push(step.question);
+  for (const s of [record?.step, record?.review]) if (s && "question" in s && s.question) questions.push(s.question);
   const running = streaming !== null;
-  const started = view.progress.lessons[lessonId] !== undefined;
-  const unanswered = loaded && started && !running && (messages.at(-1)?.role !== "teacher" || messages.at(-1)?.cut === true);
+  const started = record !== undefined;
+  const last = messages.at(-1);
+  const unanswered =
+    loaded && started && !running && (last?.role !== "teacher" || last.cut === true) && isOpen(last, record);
+
+  const lessonNumber = plan.lessons.indexOf(lesson) + 1;
+  // Picking the concept being taught now just goes to its start.
+  const covered = look && ["taught", "needs_review"].includes(view.progress.concepts[look.conceptId]?.status ?? "");
+  const looking = covered ? look.conceptId : null;
+  const jump = look && {
+    n: look.n,
+    index: conceptStart(lesson, look.conceptId, messages, conceptQuestions(lessonId, view.progress.results, record)),
+  };
 
   return (
     <>
       <main className="lesson">
         <div className="lesson-top">
           <h2>
-            Lesson {plan.lessons.indexOf(lesson) + 1}: {lesson.title}
+            Lesson {lessonNumber}: {lesson.title}
           </h2>
           {place.file && <button onClick={toggleSlides}>{slidesOpen ? "Hide slides" : "Show slides"}</button>}
         </div>
         <LessonProgress lesson={lesson} progress={view.progress} />
-        <Chat messages={messages} questions={questions} streaming={streaming} photoUrl={photo} />
+        <Chat
+          messages={messages}
+          headings={topicHeadings(lesson, lessonNumber, [
+            ...messages,
+            ...(streaming !== null && record ? [{ step: stepKey(record) }] : []),
+          ])}
+          questions={questions}
+          streaming={streaming}
+          jump={jump}
+          photoUrl={photo}
+        />
         {error && (
           <div className="problem" role="alert">
             {error} {started && canRetry && <button onClick={() => send({ action: "retry" })}>Try again</button>}
           </div>
         )}
+        {record && (
+          <LookBack
+            lesson={lesson}
+            lessonNumber={lessonNumber}
+            record={record}
+            looking={looking}
+            running={running || !loaded}
+            onSend={send}
+            onClose={onLookEnd}
+          />
+        )}
         <Controls
+          looking={looking !== null && looking !== record?.review?.conceptId}
           plan={plan}
           progress={view.progress}
           lessonId={lessonId}
