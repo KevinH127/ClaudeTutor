@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { emptyProgress, samplePlan } from "../../server/testing/fixtures.ts";
+import type { CourseView } from "../../shared/types.ts";
+import { AddCourse } from "./AddCourse.tsx";
+import * as api from "./api.ts";
+
+vi.mock("./api.ts");
+beforeEach(() => {
+  vi.mocked(api.createCourse).mockResolvedValue("bio");
+  vi.mocked(api.uploadFile).mockResolvedValue("saved");
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+const pdf = (name: string) => new File(["%PDF"], name, { type: "application/pdf" });
+const build = () => screen.getByRole("button", { name: "Build the plan" });
+const show = (view: CourseView | null = null) => {
+  const onStarted = vi.fn();
+  render(<AddCourse view={view} onStarted={onStarted} />);
+  return onStarted;
+};
+
+test("needs a name and a syllabus; slides and textbook are optional", async () => {
+  const onStarted = show();
+  expect(build()).toBeDisabled();
+  await userEvent.type(screen.getByLabelText("Course name"), "Biology");
+  expect(build()).toBeDisabled();
+  await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("s.pdf"));
+  await userEvent.click(build());
+  expect(api.createCourse).toHaveBeenCalledWith("Biology");
+  expect(api.uploadFile).toHaveBeenCalledWith("bio", "syllabus", expect.any(File), false);
+  expect(api.startDraft).toHaveBeenCalledWith("bio");
+  expect(onStarted).toHaveBeenCalledWith("bio");
+});
+
+test("the syllabus can be pasted", async () => {
+  show();
+  await userEvent.type(screen.getByLabelText("Course name"), "Biology");
+  await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Week 1");
+  await userEvent.upload(screen.getByLabelText("Slides"), [pdf("a.pdf"), pdf("b.pdf")]);
+  await userEvent.click(build());
+  expect(api.saveSyllabus).toHaveBeenCalledWith("bio", "Week 1");
+  expect(api.uploadFile).toHaveBeenCalledTimes(2);
+});
+
+test("a refused file is explained, and trying again doesn't repeat what worked", async () => {
+  vi.mocked(api.uploadFile).mockImplementation(async (_s, _k, f) => {
+    if (f.name === "bad.pdf") throw new Error("bad.pdf couldn't be opened.");
+    return "saved";
+  });
+  const onStarted = show();
+  await userEvent.type(screen.getByLabelText("Course name"), "Biology");
+  await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Week 1");
+  await userEvent.upload(screen.getByLabelText("Slides"), [pdf("bad.pdf"), pdf("ok.pdf")]);
+  await userEvent.click(build());
+  expect(await screen.findByText("bad.pdf couldn't be opened.")).toBeInTheDocument();
+  expect(onStarted).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Remove bad.pdf" }));
+  await userEvent.click(build());
+  expect(onStarted).toHaveBeenCalled();
+  expect(api.createCourse).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.uploadFile).mock.calls.filter((c) => c[2].name === "ok.pdf")).toHaveLength(1);
+});
+
+test("a file that is already in the course asks whether to replace it", async () => {
+  vi.mocked(api.uploadFile).mockImplementation(async (_s, _k, _f, replace) => (replace ? "saved" : "exists"));
+  const view: CourseView = {
+    slug: "la", name: "Linear Algebra", plan: samplePlan(), draft: null, continueLessonId: null, progress: emptyProgress(),
+    unassignedSlides: [], materials: { syllabus: true, slides: ["slides/lecture1.pdf"], textbook: [] },
+  };
+  const onStarted = show(view);
+  expect(screen.getByText("lecture1.pdf")).toBeInTheDocument();
+  const update = screen.getByRole("button", { name: "Update the plan" });
+  expect(update).toBeDisabled();
+  await userEvent.upload(screen.getByLabelText("Slides"), pdf("lecture1.pdf"));
+  await userEvent.click(update);
+  expect(onStarted).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole("button", { name: "Replace lecture1.pdf" }));
+  await userEvent.click(update);
+  expect(api.uploadFile).toHaveBeenLastCalledWith("la", "slides", expect.any(File), true);
+  expect(onStarted).toHaveBeenCalledWith("la");
+  expect(api.createCourse).not.toHaveBeenCalled();
+});

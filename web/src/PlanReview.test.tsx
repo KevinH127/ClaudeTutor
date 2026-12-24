@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { emptyProgress, samplePlan } from "../../server/testing/fixtures.ts";
+import type { CourseView, Plan } from "../../shared/types.ts";
+import * as api from "./api.ts";
+import { PlanReview } from "./PlanReview.tsx";
+
+vi.mock("./api.ts");
+beforeEach(() => {
+  vi.mocked(api.saveDraft).mockResolvedValue(undefined);
+  vi.mocked(api.approveDraft).mockResolvedValue(undefined);
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+function show(over: Partial<CourseView> = {}, draft: Plan = samplePlan(), state: "ready" | "reading" | "failed" = "ready") {
+  const view: CourseView = {
+    slug: "la", name: "Linear Algebra", plan: null, continueLessonId: null, progress: emptyProgress(), unassignedSlides: [],
+    materials: { syllabus: true, slides: ["slides/lecture1.pdf", "slides/lecture2.pdf", "slides/lecture2b.pdf"], textbook: ["textbook/lay.pdf"] },
+    draft: { state, message: state === "ready" ? "" : "The message", plan: draft }, ...over,
+  };
+  const props = { onApproved: vi.fn(), onChanged: vi.fn(), onAddFiles: vi.fn() };
+  render(<PlanReview view={view} {...props} />);
+  return props;
+}
+
+test("lists unassigned slide PDFs and topics without material", () => {
+  const plan = samplePlan();
+  plan.lessons[0]!.slides = [];
+  show({}, plan);
+  expect(within(screen.getByRole("region", { name: "Not in any lesson" })).getByText("lecture1.pdf")).toBeInTheDocument();
+  expect(screen.getByText("Singular value decomposition")).toBeInTheDocument();
+});
+
+test("marks what is new or removed compared with the current plan", () => {
+  const draft = samplePlan();
+  draft.lessons[0]!.concepts.splice(1, 1, { id: "c4", title: "Trace", goal: "g" });
+  show({ plan: samplePlan() }, draft);
+  expect(screen.getAllByText("New")).toHaveLength(1);
+  expect(screen.getByText(/Removed: Characteristic polynomial/)).toBeInTheDocument();
+});
+
+test("a first plan doesn't mark everything as new", () => {
+  show();
+  expect(screen.queryByText("New")).toBeNull();
+});
+
+test("removing a concept already studied asks first", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  show({ plan: samplePlan(), progress: { ...emptyProgress(), concepts: { c1: { status: "taught", date: null } } } });
+  await userEvent.click(screen.getByRole("button", { name: "Remove concept 1.1" }));
+  expect(confirm).toHaveBeenCalled();
+  expect(screen.getByDisplayValue("What an eigenvector is")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Remove concept 1.2" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.queryByDisplayValue("Characteristic polynomial")).toBeNull();
+});
+
+test("Approve saves edits first", async () => {
+  const props = show();
+  const title = screen.getByRole("textbox", { name: "Title of lesson 1" });
+  await userEvent.clear(title);
+  await userEvent.type(title, "Intro");
+  await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  expect(vi.mocked(api.saveDraft).mock.lastCall![1].lessons[0]!.title).toBe("Intro");
+  expect(vi.mocked(api.saveDraft).mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(api.approveDraft).mock.invocationCallOrder[0]!);
+  expect(props.onApproved).toHaveBeenCalled();
+});
+
+test("problems found when approving are shown", async () => {
+  vi.mocked(api.approveDraft).mockRejectedValue(new Error("Lesson 2 has no concepts"));
+  const props = show();
+  await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  expect(await screen.findByText("Lesson 2 has no concepts")).toBeInTheDocument();
+  expect(props.onApproved).not.toHaveBeenCalled();
+});
+
+test("edits are saved when leaving the screen", async () => {
+  show();
+  await userEvent.type(screen.getByRole("textbox", { name: "Title of lesson 1" }), "!");
+  cleanup();
+  await expect.poll(() => vi.mocked(api.saveDraft).mock.lastCall?.[1].lessons[0]!.title).toBe("Eigenvalues!");
+});
+
+test("shows progress while reading, and offers another try after a failure", async () => {
+  show({}, samplePlan(), "reading");
+  expect(screen.getByText("The message…")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  cleanup();
+  vi.mocked(api.startDraft).mockResolvedValue(undefined);
+  const props = show({}, samplePlan(), "failed");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(api.startDraft).toHaveBeenCalledWith("la");
+  expect(props.onChanged).toHaveBeenCalled();
+});

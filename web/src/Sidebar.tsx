@@ -8,6 +8,7 @@ type Props = {
   onOpenLesson: (id: string) => void;
   onAddCourse?: () => void;
   onAddMaterials?: () => void;
+  onReview?: () => void;
 };
 
 const marks: Record<ConceptStatus, [string, string]> = {
@@ -17,7 +18,9 @@ const marks: Record<ConceptStatus, [string, string]> = {
   needs_review: ["!", "Needs review"],
 };
 
-export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, onAddCourse, onAddMaterials }: Props) {
+const reviewLabel = { reading: "Reading your files…", ready: "Review new plan", failed: "Reading didn't finish" };
+
+export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, onAddCourse, onAddMaterials, onReview }: Props) {
   return (
     <nav className="sidebar">
       <h1>ClaudeTutor</h1>
@@ -62,6 +65,11 @@ export function Sidebar({ courses, view, lessonId, onOpenCourse, onOpenLesson, o
                   ))}
                 </ol>
               </>
+            )}
+            {c.slug === view?.slug && onReview && view.draft && view.draft.state !== "empty" && (
+              <button className="review" onClick={onReview}>
+                {reviewLabel[view.draft.state]}
+              </button>
             )}
             {c.slug === view?.slug && onAddMaterials && <button onClick={onAddMaterials}>Add materials</button>}
           </li>

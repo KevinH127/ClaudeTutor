@@ -1,4 +1,4 @@
-import type { ChatView, CourseSummary, CourseView, Status, TurnEvent, TurnInput } from "../../shared/types.ts";
+import type { ChatView, CourseSummary, CourseView, FileKind, PlanInput, Status, TurnEvent, TurnInput } from "../../shared/types.ts";
 
 async function check(res: Response): Promise<Response> {
   if (res.ok) return res;
@@ -20,6 +20,43 @@ export const materialUrl = (slug: string, file: string) =>
 
 export const photoUrl = (slug: string, lessonId: string, name: string) =>
   `/api/courses/${slug}/lessons/${lessonId}/photos/${name}`;
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  return check(
+    await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+export async function createCourse(name: string): Promise<string> {
+  return (await (await send("POST", "/api/courses", { name })).json()).slug;
+}
+
+/** Without `replace`, a file whose name is already in the course is left alone. */
+export async function uploadFile(
+  slug: string,
+  kind: FileKind,
+  file: File,
+  replace: boolean,
+): Promise<"saved" | "exists"> {
+  const body = new FormData();
+  body.append("file", file);
+  const url = `/api/courses/${slug}/files?kind=${kind}&replace=${replace ? 1 : 0}`;
+  const res = await fetch(url, { method: "POST", body });
+  if (res.status === 409) return "exists";
+  await check(res);
+  return "saved";
+}
+
+const draftUrl = (slug: string) => `/api/courses/${slug}/draft`;
+export const saveSyllabus = async (slug: string, text: string) => void (await send("PUT", `/api/courses/${slug}/syllabus`, { text }));
+export const startDraft = async (slug: string) => void (await send("POST", draftUrl(slug)));
+export const saveDraft = async (slug: string, plan: PlanInput) => void (await send("PUT", draftUrl(slug), plan));
+export const approveDraft = async (slug: string) => void (await send("POST", `${draftUrl(slug)}/approve`));
+export const discardDraft = async (slug: string) => void (await send("DELETE", draftUrl(slug)));
 
 /** Uploads a photo for a message and returns its name. */
 export async function uploadPhoto(slug: string, lessonId: string, photo: File): Promise<string> {

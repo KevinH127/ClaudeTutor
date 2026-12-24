@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CourseSummary, CourseView, Progress, Status } from "../../shared/types.ts";
 import { getCourse, getCourses, getStatus } from "./api.ts";
+import { AddCourse } from "./AddCourse.tsx";
 import { LessonView } from "./LessonView.tsx";
+import { PlanReview } from "./PlanReview.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
 export function App() {
@@ -9,6 +11,7 @@ export function App() {
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [view, setView] = useState<CourseView | null>(null);
   const [lessonId, setLessonId] = useState<string | null>(null);
+  const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
   const [error, setError] = useState<string | null>(null);
   const report = (e: unknown) => setError((e as Error).message);
 
@@ -22,6 +25,7 @@ export function App() {
     getCourse(slug).then((v) => {
       setView(v);
       setLessonId(v.continueLessonId ?? v.plan?.lessons[0]?.id ?? null);
+      setScreen(v.plan ? "lesson" : v.draft?.state === "empty" ? "add" : "review");
     }, report);
   };
   const slug = view?.slug;
@@ -30,9 +34,68 @@ export function App() {
   }, [slug]);
   const onProgress = useCallback((progress: Progress) => setView((v) => v && { ...v, progress }), []);
 
+  const reading = view?.draft?.state === "reading";
+  useEffect(() => {
+    if (!reading) return;
+    const timer = setInterval(refresh, 1500);
+    return () => clearInterval(timer);
+  }, [reading, refresh]);
+
+  const openLesson = (id: string) => {
+    setLessonId(id);
+    setScreen("lesson");
+  };
+  const openReview = (s: string) => {
+    getCourses().then(setCourses, report);
+    getCourse(s).then((v) => {
+      setView(v);
+      setScreen("review");
+    }, report);
+  };
+  // Refreshed first, so the review opens with the edits saved last time.
+  const reopenReview = () => view && openReview(view.slug);
+
+  let main;
+  if (screen === "add") main = <AddCourse key={view?.slug ?? "new"} view={view} onStarted={openReview} />;
+  else if (screen === "review" && view?.draft)
+    main = (
+      <PlanReview
+        key={`${view.slug}/${view.draft.state}`}
+        view={view}
+        onApproved={() => openCourse(view.slug)}
+        onChanged={refresh}
+        onAddFiles={() => setScreen("add")}
+      />
+    );
+  else if (view?.plan && lessonId)
+    main = (
+      <LessonView
+        key={`${view.slug}/${lessonId}`}
+        view={view}
+        lessonId={lessonId}
+        onProgress={onProgress}
+        onOpenLesson={openLesson}
+        onRefresh={refresh}
+      />
+    );
+  else main = <p className="empty">{courses.length ? "Choose a course to start studying." : "Add a course to get started."}</p>;
+
   return (
     <div className="app">
-      <Sidebar courses={courses} view={view} lessonId={lessonId} onOpenCourse={openCourse} onOpenLesson={setLessonId} />
+      <Sidebar
+        courses={courses}
+        view={view}
+        lessonId={screen === "lesson" ? lessonId : null}
+        onOpenCourse={openCourse}
+        onOpenLesson={openLesson}
+        onAddCourse={() => {
+          setView(null);
+          setLessonId(null);
+          setScreen("add");
+        }}
+        onAddMaterials={() => setScreen("add")}
+        onReview={reopenReview}
+      />
       <div className="content">
         <header>
           <span>{view?.name}</span>
@@ -46,18 +109,7 @@ export function App() {
         )}
         {error && <p className="problem">{error}</p>}
         <div className="panes">
-          {view?.plan && lessonId ? (
-            <LessonView
-              key={`${view.slug}/${lessonId}`}
-              view={view}
-              lessonId={lessonId}
-              onProgress={onProgress}
-              onOpenLesson={setLessonId}
-              onRefresh={refresh}
-            />
-          ) : (
-            <p className="empty">{courses.length ? "Choose a course to start studying." : "No courses yet."}</p>
-          )}
+          {main}
         </div>
       </div>
     </div>
