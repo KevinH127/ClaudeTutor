@@ -1,0 +1,129 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { ChatMessage, Draft, Plan, Progress } from "../../shared/types.ts";
+import { CourseFileError, parsePlan, parseProgress, renderPlan, renderProgress } from "./markdown.ts";
+
+/** Writes to a temporary file first, so a crash can't leave a half-written one. */
+export function writeFileSafely(path: string, text: string): void {
+  writeFileSync(`${path}.tmp`, text);
+  renameSync(`${path}.tmp`, path);
+}
+
+/** Reads and writes course folders. Every method is synchronous, so updates can't interleave. */
+export class CourseStore {
+  constructor(private root: string) {}
+
+  list(): { slug: string; name: string; error: string | null }[] {
+    if (!existsSync(this.root)) return [];
+    return readdirSync(this.root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^[a-z0-9-]+$/.test(e.name))
+      .map(({ name: slug }) => {
+        let name = slug;
+        try {
+          const draft = this.readDraft(slug);
+          if (draft) name = draft.plan.name;
+          const plan = this.readPlan(slug);
+          if (plan) name = plan.name;
+          this.readProgress(slug);
+          return { slug, name, error: null };
+        } catch (e) {
+          return { slug, name, error: (e as Error).message };
+        }
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  create(name: string): string {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("The course needs a name.");
+    const base =
+      trimmed
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 60) || "course";
+    let slug = base;
+    for (let n = 2; existsSync(join(this.root, slug)); n++) slug = `${base}-${n}`;
+    for (const sub of ["materials/slides", "materials/textbook", "sessions"])
+      mkdirSync(join(this.root, slug, sub), { recursive: true });
+    const plan: Plan = { name: trimmed, details: "", exams: [], lessons: [], uncoveredTopics: [] };
+    this.writeDraft(slug, { state: "empty", message: "", plan });
+    return slug;
+  }
+
+  dir(slug: string): string {
+    const path = join(this.root, slug);
+    if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(path)) throw new Error(`There is no course called ${slug}.`);
+    return path;
+  }
+
+  readPlan(slug: string): Plan | null {
+    const text = this.read(slug, "course.md");
+    return text === null ? null : parsePlan(text);
+  }
+
+  writePlan(slug: string, p: Plan): void {
+    this.readPlan(slug); // refuses to overwrite a file broken by hand
+    writeFileSafely(join(this.dir(slug), "course.md"), renderPlan(p));
+  }
+
+  readProgress(slug: string): Progress {
+    const text = this.read(slug, "progress.md");
+    return text === null ? { currentLessonId: null, lessons: {}, concepts: {}, results: [] } : parseProgress(text);
+  }
+
+  writeProgress(slug: string, p: Progress): void {
+    this.readProgress(slug);
+    const plan = this.readPlan(slug);
+    if (!plan) throw new Error("This course doesn't have a plan yet.");
+    writeFileSafely(join(this.dir(slug), "progress.md"), renderProgress(p, plan));
+  }
+
+  readDraft(slug: string): Draft | null {
+    const text = this.read(slug, "draft.json");
+    if (text === null) return null;
+    try {
+      return JSON.parse(text) as Draft;
+    } catch (e) {
+      throw new CourseFileError("draft.json", (e as Error).message);
+    }
+  }
+
+  writeDraft(slug: string, d: Draft | null): void {
+    const path = join(this.dir(slug), "draft.json");
+    if (d) writeFileSafely(path, JSON.stringify(d, null, 2));
+    else rmSync(path, { force: true });
+  }
+
+  readChat(slug: string, lessonId: string): ChatMessage[] {
+    const path = this.chatPath(slug, lessonId);
+    if (!existsSync(path)) return [];
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as ChatMessage);
+  }
+
+  appendChat(slug: string, lessonId: string, m: ChatMessage): void {
+    appendFileSync(this.chatPath(slug, lessonId), JSON.stringify(m) + "\n");
+  }
+
+  private chatPath(slug: string, lessonId: string): string {
+    if (!/^[a-z0-9]+$/.test(lessonId)) throw new Error("Unknown lesson.");
+    return join(this.dir(slug), "sessions", `${lessonId}.jsonl`);
+  }
+
+  private read(slug: string, file: string): string | null {
+    const path = join(this.dir(slug), file);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+}

@@ -1,0 +1,53 @@
+export type Concept = { id: string; title: string; goal: string };
+/** `file` paths, here and in Lesson.slides, are relative to the course's materials folder. */
+export type TextbookRef = { file: string; startPage: number; endPage: number; label: string };
+export type Lesson = {
+  id: string;
+  title: string;
+  slides: string[];
+  textbook: TextbookRef[];
+  concepts: Concept[];
+};
+export type Exam = { name: string; date: string | null; weight: string | null };
+export type Plan = {
+  name: string;
+  details: string;
+  exams: Exam[];
+  lessons: Lesson[];
+  uncoveredTopics: string[];
+};
+
+export type Step =
+  | { kind: "teaching"; conceptId: string }
+  | { kind: "concept_question"; conceptId: string; question: string | null }
+  | { kind: "concept_done"; conceptId: string }
+  | { kind: "lesson_question"; number: 1 | 2; question: string | null; conceptIds: string[] }
+  | { kind: "summary" }
+  | { kind: "done" };
+
+export type ConceptStatus = "not_started" | "in_progress" | "taught" | "needs_review";
+export type QuestionResult = {
+  lessonId: string;
+  conceptIds: string[];
+  scope: "concept" | "lesson";
+  question: string;
+  outcome: "correct" | "incorrect" | "skipped";
+  note: string;
+  flagged: string[];
+  date: string;
+};
+export type LessonProgress = {
+  step: Step;
+  recap: string[];
+  sessionId: string | null;
+  summary: string | null;
+};
+export type Progress = {
+  currentLessonId: string | null;
+  lessons: Record<string, LessonProgress>;
+  concepts: Record<string, { status: ConceptStatus; date: string | null }>;
+  results: QuestionResult[];
+};
+
+export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan };
+export type ChatMessage = { role: "user" | "teacher"; text: string; at: string };
