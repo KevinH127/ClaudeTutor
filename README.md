@@ -1,14 +1,14 @@
 # ClaudeTutor
 
-A private study app that runs on this Mac. It teaches your courses one concept at a time, using Claude.
+## Overview
 
-Ask to see something in action, such as "show me binary search step by step", and Claude builds an interactive visual in the chat that you can step through.
+ClaudeTutor is a multi-agent tutoring workflow that turns a course's syllabus, slides and textbooks into a lesson plan, then teaches it one concept at a time. Three Claude agents share the work: one reads the materials and drafts the plan, one teaches, and one answers side questions.
 
-The app opens on a home page with your courses, where you left off, concepts to review and coming exams. Click **Home** at the top to get back to it.
+**The problem:** studying with AI chats meant uploading the same files again, explaining where I left off, and juggling several chats so none of them ran out of context.
 
-To go back to a concept you've covered, click it in the course list on the left. You can reread it, have it explained again, or get a new question. Your place in the lesson is kept.
+**The approach:** each course has its own folder with its materials, its plan and a record of what has been covered. Every session starts from those files, so a lesson picks up where the last one stopped and follows what the professor teaches.
 
-To ask something without affecting the lesson, click **Side chat** at the top of it. Claude Sonnet answers there. It can see your lesson chat, but nothing you ask changes the lesson or your progress.
+It runs locally on a Mac, for one person, and is built on the Claude Agent SDK.
 
 ## Agent workflow
 
@@ -78,6 +78,16 @@ To pay per use with an API key instead, change `auth` to `"api-key"` in `setting
 3. Click **Continue** to study.
 
 To add slides later, open the course and click **Course files**. You review the new plan before it replaces the old one, and your progress is kept.
+
+## Studying
+
+Ask to see something in action, such as "show me binary search step by step", and Claude builds an interactive visual in the chat that you can step through.
+
+The app opens on a home page with your courses, where you left off, concepts to review and coming exams. Click **Home** at the top to get back to it.
+
+To go back to a concept you've covered, click it in the course list on the left. You can reread it, have it explained again, or get a new question. Your place in the lesson is kept.
+
+To ask something without affecting the lesson, click **Side chat** at the top of it. Claude Sonnet answers there. It can see your lesson chat, but nothing you ask changes the lesson or your progress.
 
 ## Changing the plan
 
