@@ -1,0 +1,166 @@
+import { readFileSync } from "node:fs";
+import type { FailReason, Plan, Progress, TurnEvent, TurnInput } from "../../shared/types.ts";
+import type { AgentOutcome, AgentRunner } from "../agents/runner.ts";
+import { teacherTools } from "../agents/teacherTools.ts";
+import { NotFoundError, type CourseStore } from "../course/store.ts";
+import type { Settings } from "../settings.ts";
+import { today } from "./date.ts";
+import { directive } from "./directive.ts";
+import { applyEvent } from "./machine.ts";
+
+export class BusyError extends Error {
+  constructor() {
+    super("Claude is still replying in this lesson.");
+  }
+}
+
+export function failMessage(reason: FailReason, detail: string): string {
+  switch (reason) {
+    case "limit":
+      return "You've reached your Claude usage limit. Your progress is saved, so you can continue later.";
+    case "auth":
+      return "Claude isn't logged in.";
+    case "network":
+      return "Couldn't reach Claude. Check your connection and try again.";
+    default:
+      return `Something went wrong: ${detail}`;
+  }
+}
+
+/** Runs lesson chat turns, one at a time per lesson. */
+export class LessonService {
+  private running = new Set<string>();
+
+  constructor(
+    private store: CourseStore,
+    private runner: AgentRunner,
+    private settings: Settings,
+  ) {}
+
+  async turn(slug: string, lessonId: string, input: TurnInput, emit: (e: TurnEvent) => void): Promise<void> {
+    const plan = this.store.readPlan(slug);
+    if (!plan?.lessons.some((l) => l.id === lessonId)) throw new NotFoundError("That lesson isn't in the plan.");
+    const key = `${slug}/${lessonId}`;
+    if (this.running.has(key)) throw new BusyError();
+    this.running.add(key);
+    try {
+      await this.runTurn(slug, lessonId, input, emit);
+    } catch (e) {
+      emit({ type: "error", reason: "other", message: failMessage("other", (e as Error).message) });
+    } finally {
+      this.running.delete(key);
+      emit({ type: "end" });
+    }
+  }
+
+  private async runTurn(slug: string, lessonId: string, input: TurnInput, emit: (e: TurnEvent) => void) {
+    const { store } = this;
+    let userText: string | null = null;
+
+    if ("text" in input) {
+      if (!store.readProgress(slug).lessons[lessonId]) throw new Error("Start the lesson first.");
+      userText = input.text;
+      store.appendChat(slug, lessonId, { role: "user", text: userText, at: new Date().toISOString() });
+    } else if (input.action === "retry") {
+      // A message left without a reply is sent again.
+      const last = store.readChat(slug, lessonId).at(-1);
+      if (last?.role === "user") userText = last.text;
+    } else {
+      const progress = store.readProgress(slug);
+      const alreadyStarted = input.action === "start" && progress.lessons[lessonId] !== undefined;
+      const result = applyEvent(store.readPlan(slug)!, progress, lessonId, { type: input.action }, today());
+      if (!result.ok) return emit({ type: "error", reason: "other", message: result.reason });
+      store.writeProgress(slug, result.progress);
+      emit({ type: "progress", progress: result.progress });
+      if (alreadyStarted) return;
+    }
+
+    let reply = "";
+    const onText = (delta: string) => {
+      reply += delta;
+      emit({ type: "text", delta });
+    };
+    try {
+      let outcome = await this.ask(slug, lessonId, userText, "", onText, emit);
+      if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
+        if (reply) onText("\n\n");
+        const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
+        outcome = await this.ask(slug, lessonId, null, nudge, onText, emit);
+      }
+      if (!outcome.ok)
+        emit({ type: "error", reason: outcome.reason, message: failMessage(outcome.reason, outcome.message) });
+    } finally {
+      const text = reply.trim();
+      if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString() });
+    }
+  }
+
+  /** Runs the teacher once, falling back to a new session if the old one is gone. */
+  private async ask(
+    slug: string,
+    lessonId: string,
+    userText: string | null,
+    nudge: string,
+    onText: (delta: string) => void,
+    emit: (e: TurnEvent) => void,
+  ): Promise<AgentOutcome> {
+    const { store } = this;
+    const run = (resume: string | undefined) => {
+      const plan = store.readPlan(slug)!;
+      const progress = store.readProgress(slug);
+      const app = `[App] ${resume ? "" : intro(plan, progress, lessonId)}${nudge}${directive(plan, progress, lessonId)}`;
+      return this.runner.run(
+        {
+          courseDir: store.dir(slug),
+          systemPrompt: readFileSync("prompts/teacher.md", "utf8"),
+          prompt: userText ? `${userText}\n\n${app}` : app,
+          ...this.settings.teacher,
+          resume,
+          tools: teacherTools({
+            store,
+            slug,
+            lessonId,
+            userTyped: userText !== null,
+            onShowPage: (file, page) => emit({ type: "page", file, page }),
+            onProgress: (p) => emit({ type: "progress", progress: p }),
+          }),
+        },
+        (e) => {
+          if (e.type === "text") return onText(e.delta);
+          const p = store.readProgress(slug);
+          if (p.lessons[lessonId]!.sessionId === e.id) return;
+          p.lessons[lessonId]!.sessionId = e.id;
+          store.writeProgress(slug, p);
+        },
+      );
+    };
+
+    const saved = store.readProgress(slug).lessons[lessonId]?.sessionId ?? undefined;
+    const outcome = await run(saved);
+    if (!outcome.ok && outcome.reason === "session_missing" && saved) return run(undefined);
+    return outcome;
+  }
+
+  private stepUnfinished(slug: string, lessonId: string): boolean {
+    const step = this.store.readProgress(slug).lessons[lessonId]!.step;
+    return step.kind === "summary" || ("question" in step && step.question === null);
+  }
+}
+
+/** What a teacher in a new chat needs to know about the course so far. */
+function intro(plan: Plan, progress: Progress, lessonId: string): string {
+  const lines = [`This is a new chat for the course "${plan.name}". ${plan.details}`];
+  for (const l of plan.lessons) {
+    const summary = progress.lessons[l.id]?.summary;
+    if (summary && l.id !== lessonId) lines.push(`Notes from the lesson "${l.title}": ${summary}`);
+  }
+  const lesson = plan.lessons.find((l) => l.id === lessonId)!;
+  const taught = lesson.concepts.filter((c) =>
+    ["taught", "needs_review"].includes(progress.concepts[c.id]?.status ?? ""),
+  );
+  if (taught.length)
+    lines.push(`This lesson is already under way. Already taught: ${taught.map((c) => c.title).join("; ")}.`);
+  else if (progress.lessons[lessonId]!.sessionId)
+    lines.push("This lesson is already under way, but the earlier chat couldn't be reopened.");
+  return lines.join("\n") + "\n\n";
+}

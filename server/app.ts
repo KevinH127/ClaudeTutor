@@ -1,0 +1,108 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import { z } from "zod";
+import type { CourseView, Status, TurnEvent } from "../shared/types.ts";
+import type { AgentRunner } from "./agents/runner.ts";
+import { CourseFileError } from "./course/markdown.ts";
+import { unassignedSlides } from "./course/plan.ts";
+import { NotFoundError, type CourseStore } from "./course/store.ts";
+import { continueLessonId } from "./lesson/machine.ts";
+import { BusyError, LessonService } from "./lesson/service.ts";
+import type { Settings } from "./settings.ts";
+
+export type AppDeps = {
+  store: CourseStore;
+  runner: AgentRunner;
+  settings: Settings;
+  status: () => Promise<Status>;
+};
+
+const turnInput = z.union([
+  z.strictObject({ text: z.string().trim().min(1) }),
+  z.strictObject({ action: z.enum(["start", "advance", "skip", "retry"]) }),
+]);
+
+export function createApp({ store, runner, settings, status }: AppDeps): express.Express {
+  const app = express();
+  const lessons = new LessonService(store, runner, settings);
+  app.use(localOnly);
+  app.use(express.json({ limit: "2mb" }));
+
+  app.get("/api/status", async (_req, res) => {
+    res.json(await status());
+  });
+
+  app.get("/api/courses", (_req, res) => {
+    res.json(store.list());
+  });
+
+  app.get("/api/courses/:slug", (req, res) => {
+    const { slug } = req.params;
+    const plan = store.readPlan(slug);
+    const draft = store.readDraft(slug);
+    const progress = store.readProgress(slug);
+    const slides = readdirSync(join(store.dir(slug), "materials/slides"))
+      .filter((f) => f.endsWith(".pdf"))
+      .map((f) => `slides/${f}`);
+    const shown = draft?.state === "ready" ? draft.plan : plan;
+    const view: CourseView = {
+      slug,
+      name: (plan ?? draft?.plan)?.name ?? slug,
+      plan,
+      progress,
+      draft,
+      unassignedSlides: shown ? unassignedSlides(shown, slides) : slides,
+      continueLessonId: plan ? continueLessonId(plan, progress) : null,
+    };
+    res.json(view);
+  });
+
+  app.get("/api/courses/:slug/materials/*path", (req, res, next) => {
+    const path = (req.params.path as unknown as string[]).join("/");
+    if (!path.endsWith(".pdf")) throw new NotFoundError("Only PDFs can be opened.");
+    res.sendFile(path, { root: join(store.dir(req.params.slug), "materials") }, (e) => {
+      if (e && !res.headersSent) next(new NotFoundError("That file isn't in this course."));
+    });
+  });
+
+  app.get("/api/courses/:slug/lessons/:id/chat", (req, res) => {
+    res.json(store.readChat(req.params.slug, req.params.id));
+  });
+
+  app.post("/api/courses/:slug/lessons/:id/turn", async (req, res) => {
+    const input = turnInput.safeParse(req.body);
+    if (!input.success) {
+      res.status(400).json({ error: "Type a message first." });
+      return;
+    }
+    // If the page is closed, writes are dropped but the turn still finishes and is saved.
+    const emit = (e: TurnEvent) => {
+      if (res.destroyed) return;
+      if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      res.write(`data: ${JSON.stringify(e)}\n\n`);
+    };
+    await lessons.turn(req.params.slug, req.params.id, input.data, emit);
+    res.end();
+  });
+
+  if (existsSync("dist")) app.use(express.static("dist"));
+
+  const onError: ErrorRequestHandler = (e, _req, res, _next) => {
+    const code =
+      e instanceof NotFoundError ? 404 : e instanceof BusyError ? 409 : e instanceof CourseFileError ? 422 : (e.status ?? 500);
+    if (code === 500) console.error(e);
+    if (res.headersSent) res.end();
+    else res.status(code).json({ error: e.message });
+  };
+  app.use(onError);
+  return app;
+}
+
+/** Refuses requests made by other websites open in the browser. */
+const localOnly: RequestHandler = (req, res, next) => {
+  const host = req.headers.host ?? "";
+  const origin = req.headers.origin;
+  if (/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) && (!origin || origin === `http://${host}`)) return next();
+  res.status(403).json({ error: "This app can only be used from this Mac." });
+};

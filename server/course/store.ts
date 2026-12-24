@@ -12,6 +12,8 @@ import { join } from "node:path";
 import type { ChatMessage, Draft, Plan, Progress } from "../../shared/types.ts";
 import { CourseFileError, parsePlan, parseProgress, renderPlan, renderProgress } from "./markdown.ts";
 
+export class NotFoundError extends Error {}
+
 /** Writes to a temporary file first, so a crash can't leave a half-written one. */
 export function writeFileSafely(path: string, text: string): void {
   writeFileSync(`${path}.tmp`, text);
@@ -62,7 +64,7 @@ export class CourseStore {
 
   dir(slug: string): string {
     const path = join(this.root, slug);
-    if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(path)) throw new Error(`There is no course called ${slug}.`);
+    if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(path)) throw new NotFoundError(`There is no course called ${slug}.`);
     return path;
   }
 
@@ -118,7 +120,7 @@ export class CourseStore {
   }
 
   private chatPath(slug: string, lessonId: string): string {
-    if (!/^[a-z0-9]+$/.test(lessonId)) throw new Error("Unknown lesson.");
+    if (!/^[a-z0-9]+$/.test(lessonId)) throw new NotFoundError("Unknown lesson.");
     return join(this.dir(slug), "sessions", `${lessonId}.jsonl`);
   }
 
