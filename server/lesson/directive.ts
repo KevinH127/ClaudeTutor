@@ -1,0 +1,56 @@
+import type { Lesson, Plan, Progress } from "../../shared/types.ts";
+
+/** The lesson's files, as paths the teacher can open. */
+function fileList(lesson: Lesson): string {
+  const files = [
+    ...lesson.slides.map((s) => `materials/${s}`),
+    ...lesson.textbook.map((t) => `materials/${t.file}, pages ${t.startPage}-${t.endPage} (${t.label})`),
+  ];
+  return files.length ? `Lesson files: ${files.join("; ")}.` : "This lesson has no files.";
+}
+
+/** Tells the teacher what to do at the lesson's current step. */
+export function directive(plan: Plan, progress: Progress, lessonId: string): string {
+  const lesson = plan.lessons.find((l) => l.id === lessonId)!;
+  const { step, recap } = progress.lessons[lessonId]!;
+  const all = plan.lessons.flatMap((l) => l.concepts);
+  const concept = (id: string) => all.find((c) => c.id === id)!;
+  const ids = lesson.concepts.map((c) => `${c.id} = ${c.title}`).join("; ");
+
+  switch (step.kind) {
+    case "teaching": {
+      const c = concept(step.conceptId);
+      const first = lesson.concepts.every((x) =>
+        ["not_started", "in_progress"].includes(progress.concepts[x.id]?.status ?? "not_started"),
+      );
+      return [
+        `The lesson is "${lesson.title}". ${fileList(lesson)}`,
+        first &&
+          `If you haven't yet, list the lesson's concepts first: ${lesson.concepts.map((x) => x.title).join("; ")}.`,
+        recap.length &&
+          `Before the new material, briefly recap what the student found hard earlier, without asking questions: ${recap.map((id) => concept(id).title).join("; ")}.`,
+        `Teach only: ${c.title}. Goal: ${c.goal}. If you have already explained it, just respond to the student.`,
+        `Then invite questions and stop. If the student says they are ready for the question, call advance.`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    case "concept_question":
+      if (step.question === null)
+        return `Ask exactly one exam-style question on "${concept(step.conceptId).title}", then call question_asked with conceptIds ["${step.conceptId}"] and wait for the answer.`;
+      return marking(step.question, `on "${concept(step.conceptId).title}"`);
+    case "concept_done":
+      return `The question on "${concept(step.conceptId).title}" is finished. Do not start the next concept. Answer anything the student asks. If they ask to move on, call advance.`;
+    case "lesson_question":
+      if (step.question === null)
+        return `All concepts are taught. Ask an exam-style question on the lesson as a whole, question ${step.number} of 2, combining ideas from more than one concept where possible${step.number === 2 ? " and different from the first" : ""}. Then call question_asked with the IDs of the concepts it tests, and wait for the answer. Concept IDs: ${ids}.`;
+      return marking(step.question, `on the whole lesson, ${step.number} of 2. Concept IDs: ${ids}`);
+    case "summary":
+      return `Both lesson questions are finished. Close the lesson in two or three sentences, then call save_summary with a short note for the next lesson's teacher: what was covered, what the student found hard, and which explanations helped.`;
+    case "done":
+      return `This lesson is finished. Answer anything the student asks about it. If they want the next lesson, point them to the Next lesson button.`;
+  }
+}
+
+const marking = (question: string, about: string) =>
+  `The student has been asked this question (${about}): "${question}"\nIf their message is an attempt, mark it, explain any mistake, and call record_answer. If it isn't, help without giving the answer away.`;

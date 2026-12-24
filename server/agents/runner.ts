@@ -5,6 +5,7 @@ import {
   type SdkMcpToolDefinition,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { FailReason } from "../../shared/types.ts";
 import type { Effort, Settings } from "../settings.ts";
 import { checkToolCall } from "./guard.ts";
 
@@ -19,7 +20,6 @@ export type AgentRequest = {
   outputSchema?: Record<string, unknown>;
 };
 export type AgentEvent = { type: "session"; id: string } | { type: "text"; delta: string };
-export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
 export type AgentOutcome =
   | { ok: true; sessionId: string; text: string; structured?: unknown }
   | { ok: false; reason: FailReason; message: string };

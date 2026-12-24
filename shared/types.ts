@@ -51,3 +51,23 @@ export type Progress = {
 
 export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan };
 export type ChatMessage = { role: "user" | "teacher"; text: string; at: string };
+
+export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
+export type TurnInput = { text: string } | { action: "start" | "advance" | "skip" | "retry" };
+export type TurnEvent =
+  | { type: "text"; delta: string }
+  | { type: "page"; file: string; page: number }
+  | { type: "progress"; progress: Progress }
+  | { type: "error"; reason: FailReason; message: string }
+  | { type: "end" };
+export type CourseSummary = { slug: string; name: string; error: string | null };
+export type CourseView = {
+  slug: string;
+  name: string;
+  plan: Plan | null;
+  progress: Progress;
+  draft: Draft | null;
+  unassignedSlides: string[];
+  continueLessonId: string | null;
+};
+export type Status = { login: string; poppler: boolean };
