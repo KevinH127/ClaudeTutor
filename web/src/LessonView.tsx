@@ -73,10 +73,14 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
       setStreaming("");
       let reply = "";
       let cut = false;
+      let moved = false;
       try {
         await sendTurn(view.slug, lessonId, input, (e) => {
           if (e.type === "text") setStreaming((reply += e.delta));
-          else if (e.type === "progress") onProgress(e.progress);
+          else if (e.type === "progress") {
+            moved = true;
+            onProgress(e.progress);
+          }
           else if (e.type === "page") setPlace({ file: e.file, page: e.page });
           else if (e.type === "error") {
             cut = true;
@@ -99,7 +103,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           return false;
         }
       }
-      if (reply.trim()) add("teacher", reply.trim(), cut ? { cut } : {});
+      if (reply.trim()) add("teacher", reply.trim(), cut && !moved ? { cut } : {});
       setStreaming(null);
       return true;
     },

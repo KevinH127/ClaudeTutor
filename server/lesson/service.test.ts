@@ -278,3 +278,17 @@ test("an answer whose marking was cut off is sent again", async () => {
   await send({ action: "retry" }, { text: "Anything else?" });
   expect(runner.requests[3]!.prompt).not.toContain("my answer");
 });
+
+test.each(["Correct. Next:", undefined])("an answer that was recorded before a reply was cut off isn't sent again (%s)", async (text) => {
+  const p = store.readProgress(slug);
+  p.lessons.l1 = {
+    step: { kind: "lesson_question", number: 1, question: "First?", conceptIds: ["c1"] }, recap: [], sessionId: "s", summary: null,
+  };
+  store.writeProgress(slug, p);
+  const second: Call = { name: "ask_question", input: { question: "Second?", conceptIds: ["c1"] } };
+  await send({ text: "answer to first" }, { text, calls: text ? [correct, second] : [correct], ...limit });
+  await send({ action: "retry" }, { text: "Go on", calls: text ? [] : [second] });
+  expect(runner.requests[1]!.prompt).not.toContain("answer to first");
+  expect(lesson().step).toMatchObject({ number: 2, question: "Second?" });
+  expect(store.readProgress(slug).results).toHaveLength(1);
+});

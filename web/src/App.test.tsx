@@ -133,3 +133,17 @@ test("approving a first plan opens its first lesson", async () => {
   await open("Approve plan");
   expect(await screen.findByRole("button", { name: "Start lesson" })).toBeInTheDocument();
 });
+
+test("a cut reply that asked a new question leaves that question open", async () => {
+  vi.mocked(api.sendTurn).mockImplementation(async (_s, _l, _i, onEvent) => {
+    onEvent({ type: "text", delta: "Second?" });
+    onEvent({ type: "progress", progress: progressAt({ kind: "lesson_question", number: 2, question: "Second?", conceptIds: ["c1"] }) });
+    onEvent({ type: "error", reason: "limit", message: "Limit" });
+    return undefined;
+  });
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  await userEvent.type(screen.getByRole("textbox"), "answer{Enter}");
+  expect(await screen.findByRole("button", { name: "Skip question" })).toBeInTheDocument();
+});

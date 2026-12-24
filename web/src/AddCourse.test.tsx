@@ -119,3 +119,20 @@ test("choosing to keep the old syllabus PDF really keeps it", async () => {
   await userEvent.click(update);
   expect(vi.mocked(api.saveSyllabus).mock.calls.map((c) => c[2])).toEqual([false, false]);
 });
+
+test("choosing another syllabus PDF after keeping the old one replaces it fully", async () => {
+  vi.mocked(api.uploadFile).mockImplementation(async (_s, _k, _f, replace) => (replace ? "saved" : "exists"));
+  show({
+    slug: "la", name: "LA", plan: samplePlan(), draft: null, continueLessonId: null, progress: emptyProgress(),
+    unassignedSlides: [], materials: { syllabus: true, slides: [], textbook: [] },
+  });
+  const update = screen.getByRole("button", { name: "Update the plan" });
+  await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("a.pdf"));
+  await userEvent.click(update);
+  await userEvent.click(await screen.findByRole("button", { name: "Remove a.pdf" }));
+  await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("b.pdf"));
+  await userEvent.click(update);
+  await userEvent.click(await screen.findByRole("button", { name: "Replace b.pdf" }));
+  await userEvent.click(update);
+  expect(api.uploadFile).toHaveBeenLastCalledWith("la", "syllabus", expect.any(File), true, true);
+});

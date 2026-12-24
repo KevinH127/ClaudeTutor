@@ -25,7 +25,8 @@ export function AddCourse({ view, onStarted, onCreated }: Props) {
 
   const change = (id: number, to: Partial<Item>) => setItems((all) => all.map((x) => (x.id === id ? { ...x, ...to } : x)));
   const remove = (id: number) => setItems((all) => all.filter((x) => x.id !== id));
-  const add = (kind: FileKind, files: File[]) =>
+  const add = (kind: FileKind, files: File[]) => {
+    if (kind === "syllabus") setKeepOldPdf(false);
     setItems((all) => [
       // A course has one syllabus PDF, so choosing another replaces the choice.
       ...(kind === "syllabus" ? all.filter((x) => x.kind !== kind) : all),
@@ -33,6 +34,7 @@ export function AddCourse({ view, onStarted, onCreated }: Props) {
         (file): Item => ({ id: nextId++, kind, file, replace: false, state: "waiting" }),
       ),
     ]);
+  };
 
   const hasSyllabus = view?.materials.syllabus || syllabus.trim() !== "" || items.some((x) => x.kind === "syllabus");
   const isUpdate = !!view?.plan;

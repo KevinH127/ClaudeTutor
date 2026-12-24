@@ -109,7 +109,9 @@ export class LessonService {
       teaching = step?.kind === "teaching" ? step.conceptId : null;
     };
     follow(current);
+    let moved = false;
     const onProgress = (p: Progress) => {
+      moved = true;
       follow(p);
       emit({ type: "progress", progress: p });
     };
@@ -131,7 +133,7 @@ export class LessonService {
       if (!plain(reply).includes(plain(question))) onText((reply ? "\n\n" : "") + question);
       afterQuestion = true;
     };
-    let cut = true;
+    let failed = true;
     try {
       let outcome = await this.ask(slug, lessonId, message, "", onText, onQuestion, onProgress, emit);
       if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
@@ -139,12 +141,14 @@ export class LessonService {
         const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
         outcome = await this.ask(slug, lessonId, null, nudge, onText, onQuestion, onProgress, emit);
       }
-      cut = !outcome.ok;
+      failed = !outcome.ok;
       if (outcome.ok && reply.trim() && teaching) this.markExplained(slug, lessonId, teaching, emit);
       if (!outcome.ok)
         emit({ type: "error", reason: outcome.reason, message: failMessage(outcome.reason, outcome.message) });
     } finally {
-      const text = reply.trim();
+      // Once a reply has moved the lesson on, the student's message is dealt with and must not be sent again.
+      const cut = failed && !moved;
+      const text = reply.trim() || (failed && moved ? "*This reply was interrupted.*" : "");
       if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString(), ...(cut ? { cut } : {}) });
     }
   }

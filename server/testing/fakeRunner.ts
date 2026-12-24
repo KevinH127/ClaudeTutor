@@ -6,7 +6,7 @@ export type Reply = {
   calls?: Call[];
   /** Text written after the calls. */
   after?: string;
-  /** Fails after any text above has been written. */
+  /** Fails after any text and calls above. */
   fail?: Extract<AgentOutcome, { ok: false }>;
   structured?: unknown;
   /** Holds the reply back until this resolves. */
@@ -25,7 +25,7 @@ export class FakeRunner implements AgentRunner {
     if (!next) throw new Error("FakeRunner has no reply left.");
     const reply = typeof next === "function" ? next(req) : next;
     await reply.wait;
-    if (reply.fail && !reply.text) return reply.fail;
+    if (reply.fail && !reply.text && !reply.calls) return reply.fail;
     const sessionId = req.resume ?? `session-${this.requests.length}`;
     onEvent({ type: "session", id: sessionId });
     if (reply.text) onEvent({ type: "text", delta: reply.text });
