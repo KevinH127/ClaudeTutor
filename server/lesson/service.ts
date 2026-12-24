@@ -81,8 +81,8 @@ export class LessonService {
       const images = message.images.length ? { images: message.images } : {};
       store.appendChat(slug, lessonId, { role: "user", text: message.text, at: new Date().toISOString(), ...images });
     } else if (input.action === "retry") {
-      // A message left without a reply is sent again.
-      const last = store.readChat(slug, lessonId).at(-1);
+      // A message left without a full reply is sent again.
+      const last = store.readChat(slug, lessonId).findLast((m) => !m.cut);
       if (last?.role === "user") message = { text: last.text, images: last.images ?? [] };
     } else {
       const progress = store.readProgress(slug);
@@ -131,6 +131,7 @@ export class LessonService {
       if (!plain(reply).includes(plain(question))) onText((reply ? "\n\n" : "") + question);
       afterQuestion = true;
     };
+    let cut = true;
     try {
       let outcome = await this.ask(slug, lessonId, message, "", onText, onQuestion, onProgress, emit);
       if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
@@ -138,12 +139,13 @@ export class LessonService {
         const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
         outcome = await this.ask(slug, lessonId, null, nudge, onText, onQuestion, onProgress, emit);
       }
+      cut = !outcome.ok;
       if (outcome.ok && reply.trim() && teaching) this.markExplained(slug, lessonId, teaching, emit);
       if (!outcome.ok)
         emit({ type: "error", reason: outcome.reason, message: failMessage(outcome.reason, outcome.message) });
     } finally {
       const text = reply.trim();
-      if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString() });
+      if (text) store.appendChat(slug, lessonId, { role: "teacher", text, at: new Date().toISOString(), ...(cut ? { cut } : {}) });
     }
   }
 

@@ -267,3 +267,14 @@ test("going back to an unfinished lesson makes it the current one", async () => 
   await send({ text: "hi" }, { text: "Hello" });
   expect(store.readProgress(slug).currentLessonId).toBe("l1");
 });
+
+test("an answer whose marking was cut off is sent again", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  await send({ text: "my answer" }, { text: "You got the first", ...limit });
+  expect(store.readChat(slug, "l1").at(-1)).toMatchObject({ role: "teacher", text: "You got the first", cut: true });
+  await send({ action: "retry" }, { text: "You got the first part right." });
+  expect(runner.requests[2]!.prompt).toMatch(/^my answer\n\n\[App\] /);
+  expect(store.readChat(slug, "l1").at(-1)).not.toHaveProperty("cut");
+  await send({ action: "retry" }, { text: "Anything else?" });
+  expect(runner.requests[3]!.prompt).not.toContain("my answer");
+});

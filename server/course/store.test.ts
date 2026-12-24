@@ -74,3 +74,10 @@ test("a hand-broken file is reported, never overwritten, and doesn't hide other 
   expect(() => store.writePlan(a, samplePlan())).toThrow(CourseFileError);
   expect(readFileSync(file, "utf8")).toBe("broken");
 });
+
+test("a draft saved by an older version still has a version to compare", () => {
+  const s = new CourseStore(mkdtempSync(join(tmpdir(), "old-")));
+  const slug = s.create("Old");
+  writeFileSync(join(s.dir(slug), "draft.json"), JSON.stringify({ state: "ready", message: "", plan: samplePlan() }));
+  expect(s.readDraft(slug)!.rev).toBe("");
+});

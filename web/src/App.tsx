@@ -21,6 +21,8 @@ export function App() {
     getCourses().then(setCourses, report);
   }, []);
 
+  // Opening a review again would drop edits that are still being saved.
+  const reviewing = screen === "review" && view?.draft?.state === "ready";
   const openCourse = (slug: string) => {
     setError(null);
     getCourse(slug).then((v) => {
@@ -61,7 +63,7 @@ export function App() {
     }, report);
   };
   // Refreshed first, so the review opens with the edits saved last time.
-  const reopenReview = () => view && openReview(view.slug);
+  const reopenReview = () => view && !reviewing && openReview(view.slug);
 
   let main;
   if (screen === "add") main = <AddCourse key={view?.slug ?? "new"} view={view} onStarted={openReview} onCreated={() => getCourses().then(setCourses, report)} />;
@@ -94,7 +96,9 @@ export function App() {
         courses={courses}
         view={view}
         lessonId={screen === "lesson" ? lessonId : null}
-        onOpenCourse={openCourse}
+        onOpenCourse={(slug) => {
+          if (!(reviewing && !view.plan && slug === view.slug)) openCourse(slug);
+        }}
         onOpenLesson={openLesson}
         onAddCourse={() => {
           setView(null);

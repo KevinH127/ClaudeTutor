@@ -45,7 +45,10 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
         if (chat.running) {
           waited = true;
           timer = setTimeout(load, 2000);
-        } else if (waited) onRefresh();
+        } else if (waited) {
+          setError(null);
+          onRefresh();
+        }
       } catch (e) {
         if (!stopped) setError((e as Error).message);
       }
@@ -60,26 +63,29 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   const send = useCallback(
     /** Returns false if the message never reached the app. */
     async (input: TurnInput): Promise<boolean> => {
-      const add = (role: ChatMessage["role"], text: string, images?: string[]) => {
-        const message = { role, text, images, at: new Date().toISOString() };
+      const add = (role: ChatMessage["role"], text: string, more: Partial<ChatMessage> = {}) => {
+        const message = { role, text, at: new Date().toISOString(), ...more };
         setMessages((m) => [...m, message]);
         return message;
       };
       setError(null);
-      const sent = "text" in input ? add("user", input.text, input.images) : null;
+      const sent = "text" in input ? add("user", input.text, { images: input.images }) : null;
       setStreaming("");
       let reply = "";
+      let cut = false;
       try {
         await sendTurn(view.slug, lessonId, input, (e) => {
           if (e.type === "text") setStreaming((reply += e.delta));
           else if (e.type === "progress") onProgress(e.progress);
           else if (e.type === "page") setPlace({ file: e.file, page: e.page });
           else if (e.type === "error") {
+            cut = true;
             setError(e.message);
             setCanRetry(true);
           }
         });
       } catch (e) {
+        cut = true;
         setError((e as Error).message);
         setCanRetry(!(e instanceof NotSentError));
         if (e instanceof NotSentError) {
@@ -93,7 +99,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           return false;
         }
       }
-      if (reply.trim()) add("teacher", reply.trim());
+      if (reply.trim()) add("teacher", reply.trim(), cut ? { cut } : {});
       setStreaming(null);
       return true;
     },
@@ -103,7 +109,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   const photo = (name: string) => photoUrl(view.slug, lessonId, name);
   const running = streaming !== null;
   const started = view.progress.lessons[lessonId] !== undefined;
-  const unanswered = loaded && started && !running && messages.at(-1)?.role !== "teacher";
+  const unanswered = loaded && started && !running && (messages.at(-1)?.role !== "teacher" || messages.at(-1)?.cut === true);
 
   return (
     <>

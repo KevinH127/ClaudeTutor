@@ -53,7 +53,14 @@ export type Progress = {
 /** `rev` changes with every save, so an out-of-date page can't overwrite newer edits. */
 export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan; rev: string };
 /** `images` are photo names, served by the lesson's photos route. */
-export type ChatMessage = { role: "user" | "teacher"; text: string; at: string; images?: string[] };
+export type ChatMessage = {
+  role: "user" | "teacher";
+  text: string;
+  at: string;
+  images?: string[];
+  /** A reply that stopped partway. */
+  cut?: boolean;
+};
 
 export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
 export type TurnInput =

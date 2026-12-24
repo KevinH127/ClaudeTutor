@@ -126,7 +126,7 @@ export class CourseStore {
     const text = this.read(slug, "draft.json");
     if (text === null) return null;
     try {
-      return JSON.parse(text) as Draft;
+      return { rev: "", ...JSON.parse(text) } as Draft;
     } catch (e) {
       throw new CourseFileError("draft.json", (e as Error).message);
     }

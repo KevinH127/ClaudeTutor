@@ -19,6 +19,7 @@ export function AddCourse({ view, onStarted, onCreated }: Props) {
   const [syllabus, setSyllabus] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [slug, setSlug] = useState(view?.slug ?? null);
+  const [keepOldPdf, setKeepOldPdf] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -46,7 +47,7 @@ export function AddCourse({ view, onStarted, onCreated }: Props) {
       setSlug(course);
       // A corrected syllabus replaces the old one. A PDF and pasted text given together are both kept.
       const bothKinds = syllabus.trim() !== "" && items.some((x) => x.kind === "syllabus");
-      const only = !!view?.materials.syllabus && !bothKinds;
+      const only = !!view?.materials.syllabus && !bothKinds && !keepOldPdf;
       if (syllabus.trim()) await saveSyllabus(course, syllabus.trim(), only);
       let stopped = false;
       for (const item of items) {
@@ -104,7 +105,11 @@ export function AddCourse({ view, onStarted, onCreated }: Props) {
               )}
               {x.message && <em>{x.message}</em>}
               {x.state !== "saved" && (
-                <button disabled={!!busy} aria-label={`Remove ${x.file.name}`} onClick={() => remove(x.id)}>
+                <button disabled={!!busy} aria-label={`Remove ${x.file.name}`} onClick={() => {
+                    if (x.kind === "syllabus" && x.state === "exists") setKeepOldPdf(true);
+                    remove(x.id);
+                  }}
+                >
                   {x.state === "exists" ? "Keep the old one" : "×"}
                 </button>
               )}

@@ -90,3 +90,46 @@ test("Continue follows progress made since the course was opened", async () => {
   await open("Continue");
   expect(await screen.findByRole("heading", { name: /Lesson 2/ })).toBeInTheDocument();
 });
+
+test("a reply that was cut off can still be continued after reopening the page", async () => {
+  messages = [{ role: "user", text: "my answer", at: "1" }, { role: "teacher", text: "You got", at: "2", cut: true }];
+  render(<App />);
+  await open("A");
+  await screen.findByText("You got");
+  expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(2); // sidebar and lesson
+});
+
+test("opening the review that is already open keeps edits still being typed", async () => {
+  courses.A = { ...courses.A!, draft: { state: "ready", message: "", plan: samplePlan(), rev: "r" } };
+  vi.mocked(api.saveDraft).mockResolvedValue("r2");
+  render(<App />);
+  await open("A");
+  await open("Review new plan");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Title of lesson 1" }), "!");
+  courses.A = { ...courses.A!, draft: { ...courses.A!.draft!, rev: "r1" } };
+  await open("Review new plan");
+  expect(screen.getByRole("textbox", { name: "Title of lesson 1" })).toHaveValue("Eigenvalues!");
+});
+
+test("the notice that Claude is still replying goes away once the reply is shown", async () => {
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  vi.mocked(api.sendTurn).mockRejectedValue(new api.NotSentError("Claude is still replying in this lesson.", 409));
+  vi.mocked(api.getChat).mockResolvedValueOnce({ messages, running: true });
+  await userEvent.type(screen.getByRole("textbox"), "hi{Enter}");
+  expect(await screen.findByText("Claude is still replying in this lesson.")).toBeInTheDocument();
+  await expect.poll(() => screen.queryByText("Claude is still replying in this lesson."), { timeout: 4000 }).toBeNull();
+});
+
+test("approving a first plan opens its first lesson", async () => {
+  const draft = { state: "ready" as const, message: "", plan: samplePlan(), rev: "r" };
+  courses.A = { ...courses.A!, plan: null, progress: progressAt(null), draft };
+  vi.mocked(api.approveDraft).mockImplementation(async () => {
+    courses.A = course("A", progressAt(null));
+  });
+  render(<App />);
+  await open("A");
+  await open("Approve plan");
+  expect(await screen.findByRole("button", { name: "Start lesson" })).toBeInTheDocument();
+});
