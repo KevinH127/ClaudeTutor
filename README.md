@@ -79,16 +79,6 @@ To pay per use with an API key instead, change `auth` to `"api-key"` in `setting
 
 To add slides later, open the course and click **Course files**. You review the new plan before it replaces the old one, and your progress is kept.
 
-## Studying
-
-Ask to see something in action, such as "show me binary search step by step", and Claude builds an interactive visual in the chat that you can step through.
-
-The app opens on a home page with your courses, where you left off, concepts to review and coming exams. Click **Home** at the top to get back to it.
-
-To go back to a concept you've covered, click it in the course list on the left. You can reread it, have it explained again, or get a new question. Your place in the lesson is kept.
-
-To ask something without affecting the lesson, click **Side chat** at the top of it. Claude Sonnet answers there. It can see your lesson chat, but nothing you ask changes the lesson or your progress.
-
 ## Changing the plan
 
 Open the course and click **Edit plan**. Tell Claude what to change, such as "split lesson 2 in two", or edit it yourself. Your lessons keep using the old plan until you click **Approve plan**.
