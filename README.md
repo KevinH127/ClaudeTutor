@@ -4,9 +4,46 @@ A private study app that runs on this Mac. It teaches your courses one concept a
 
 Ask to see something in action, such as "show me binary search step by step", and Claude builds an interactive visual in the chat that you can step through.
 
+The app opens on a home page with your courses, where you left off, concepts to review and coming exams. Click **Home** at the top to get back to it.
+
 To go back to a concept you've covered, click it in the course list on the left. You can reread it, have it explained again, or get a new question. Your place in the lesson is kept.
 
 To ask something without affecting the lesson, click **Side chat** at the top of it. Claude Sonnet answers there. It can see your lesson chat, but nothing you ask changes the lesson or your progress.
+
+## Agent workflow
+
+ClaudeTutor splits the work of teaching a course across three Claude agents. They share the course's files, and the app controls what each one can do.
+
+```mermaid
+flowchart LR
+  M[Syllabus, slides, textbook] --> R[Reader]
+  R -->|drafts plan| H{You approve}
+  H -->|ask for changes| R
+  H -->|approved| P[(course.md)]
+  P --> T[Teacher]
+  T -->|MCP tool calls| A[App checks lesson step]
+  A --> G[(progress.md)]
+  G --> T
+  T --> C[Lesson chat]
+  C -->|read only| S[Side chat]
+```
+
+| Agent | Model | Job |
+|---|---|---|
+| Reader | Sonnet 5.6 | Outlines the slides, then drafts the course plan and revises it when asked |
+| Teacher | Opus 5.6 | Teaches one concept at a time, asks exam-style questions and marks the answers |
+| Side chat | Sonnet 5.6 | Answers questions using the lesson's context, without changing the lesson |
+
+- **Shared memory in files:** `course.md` holds what to teach and `progress.md` holds what has been covered and how the answers went. A new session starts from these files, so nothing has to be uploaded or explained again.
+- **MCP tools:** the teacher acts through five custom tools on an in-process MCP server: `show_page`, `ask_question`, `record_answer`, `advance` and `save_summary`.
+- **Steps enforced by the app:** each lesson runs as teach, question, feedback, with two questions on the whole lesson at the end. The app checks every progress update against the current step and rejects any that don't fit.
+- **Human approval:** a new or changed plan is only a draft until you approve it.
+- **Limited access:** agents can read files in the current course's folder and nothing else. They have no shell, web access or file editing.
+- **Models matched to jobs:** the stronger model teaches, and a cheaper one handles reading and side questions. Both are set in `settings.json`.
+
+### How it was made
+
+I set the requirements and directed the workflow's design, then tested it on real course materials. Claude Code wrote the code and tests. The [design spec](docs/superpowers/specs/2026-12-23-claude-tutor-design.md) marks which decisions Claude proposed.
 
 ## Starting it
 
