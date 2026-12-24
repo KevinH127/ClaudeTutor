@@ -58,6 +58,13 @@ header { display: flex; justify-content: space-between; padding: 10px 20px; bord
 .diagram.drafting { background: var(--panel); color: var(--muted); }
 .diagram-problem { color: var(--warn); }
 .student { width: fit-content; max-width: 80%; margin: 0 0 20px auto; padding: 8px 14px; background: var(--panel); border-radius: 12px; white-space: pre-wrap; }
+.student img { display: block; max-width: 100%; max-height: 300px; border-radius: 6px; margin-bottom: 6px; }
+.attached { display: flex; gap: 10px; margin-bottom: 10px; }
+.attached span { position: relative; }
+.attached img { height: 80px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.attached button { position: absolute; top: -8px; right: -8px; padding: 0 7px; border-radius: 50%; }
+.controls .problem { margin: 0 0 8px; }
+.add-photo { margin-right: auto; }
 .thinking { color: var(--muted); font-size: 14px; }
 .controls { padding: 12px 20px 16px; border-top: 1px solid var(--line); }
 .controls textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }

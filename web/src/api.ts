@@ -18,6 +18,17 @@ export const getChat = (slug: string, lessonId: string) =>
 export const materialUrl = (slug: string, file: string) =>
   `/api/courses/${slug}/materials/${file.split("/").map(encodeURIComponent).join("/")}`;
 
+export const photoUrl = (slug: string, lessonId: string, name: string) =>
+  `/api/courses/${slug}/lessons/${lessonId}/photos/${name}`;
+
+/** Uploads a photo for a message and returns its name. */
+export async function uploadPhoto(slug: string, lessonId: string, photo: File): Promise<string> {
+  const body = new FormData();
+  body.append("photo", photo);
+  const res = await check(await fetch(`/api/courses/${slug}/lessons/${lessonId}/photos`, { method: "POST", body }));
+  return (await res.json()).name;
+}
+
 /** Sends one chat turn, passing on events as they arrive. */
 export async function sendTurn(
   slug: string,

@@ -50,10 +50,11 @@ export type Progress = {
 };
 
 export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan };
-export type ChatMessage = { role: "user" | "teacher"; text: string; at: string };
+/** `images` are photo names, served by the lesson's photos route. */
+export type ChatMessage = { role: "user" | "teacher"; text: string; at: string; images?: string[] };
 
 export type FailReason = "limit" | "auth" | "network" | "session_missing" | "other";
-export type TurnInput = { text: string } | { action: "start" | "advance" | "skip" | "retry" };
+export type TurnInput = { text: string; images?: string[] } | { action: "start" | "advance" | "skip" | "retry" };
 export type TurnEvent =
   | { type: "text"; delta: string }
   | { type: "page"; file: string; page: number }

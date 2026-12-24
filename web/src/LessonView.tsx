@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChatMessage, CourseView, Progress, TurnInput } from "../../shared/types.ts";
-import { getChat, sendTurn } from "./api.ts";
+import { getChat, photoUrl, sendTurn, uploadPhoto } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { Controls } from "./Controls.tsx";
 import { PdfViewer } from "./PdfViewer.tsx";
@@ -57,10 +57,10 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
 
   const send = useCallback(
     async (input: TurnInput) => {
-      const add = (role: ChatMessage["role"], text: string) =>
-        setMessages((m) => [...m, { role, text, at: new Date().toISOString() }]);
+      const add = (role: ChatMessage["role"], text: string, images?: string[]) =>
+        setMessages((m) => [...m, { role, text, images, at: new Date().toISOString() }]);
       setError(null);
-      if ("text" in input) add("user", input.text);
+      if ("text" in input) add("user", input.text, input.images);
       setStreaming("");
       let reply = "";
       try {
@@ -79,6 +79,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
     [view.slug, lessonId, onProgress],
   );
 
+  const photo = (name: string) => photoUrl(view.slug, lessonId, name);
   const running = streaming !== null;
   const started = view.progress.lessons[lessonId] !== undefined;
   const unanswered = loaded && started && !running && messages.at(-1)?.role !== "teacher";
@@ -89,7 +90,7 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
         <h2>
           Lesson {plan.lessons.indexOf(lesson) + 1}: {lesson.title}
         </h2>
-        <Chat messages={messages} streaming={streaming} />
+        <Chat messages={messages} streaming={streaming} photoUrl={photo} />
         {error && (
           <div className="problem" role="alert">
             {error} {started && <button onClick={() => send({ action: "retry" })}>Try again</button>}
@@ -103,6 +104,8 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           unanswered={unanswered}
           onSend={send}
           onOpenLesson={onOpenLesson}
+          onUpload={(file) => uploadPhoto(view.slug, lessonId, file)}
+          photoUrl={photo}
         />
       </main>
       {place.file && (

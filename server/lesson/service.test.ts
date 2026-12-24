@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -202,4 +202,24 @@ test("changed teaching instructions reach a lesson already under way, once", asy
   expect(resent).toContain(instructions);
   expect(resent).toContain("You are a private tutor");
   expect(after).not.toContain(instructions);
+});
+
+test("photos are saved with the message and shown to the teacher, also on retry", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  const name = "0a1b.jpg";
+  writeFileSync(store.photoPath(slug, "l1", name), "x");
+  await send({ text: "", images: [name] }, limit);
+  expect(store.readChat(slug, "l1").at(-1)).toMatchObject({ role: "user", text: "", images: [name] });
+  await send({ action: "retry" }, { text: "Nice drawing" });
+  for (const r of runner.requests.slice(1)) {
+    expect(r.images).toEqual([store.photoPath(slug, "l1", name)]);
+    expect(r.prompt).toContain("attached 1 photo");
+  }
+});
+
+test("a missing photo is refused before anything is saved", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  const events = await send({ text: "here", images: ["ffff.jpg"] });
+  expect(events.map((e) => e.type)).toEqual(["error", "end"]);
+  expect(chat()).toEqual([["teacher", "Welcome"]]);
 });

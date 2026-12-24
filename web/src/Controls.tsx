@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Plan, Progress, TurnInput } from "../../shared/types.ts";
 
 type Props = {
@@ -10,6 +10,8 @@ type Props = {
   unanswered: boolean;
   onSend: (input: TurnInput) => void;
   onOpenLesson: (id: string) => void;
+  onUpload: (photo: File) => Promise<string>;
+  photoUrl: (name: string) => string;
 };
 
 function stepButton({ plan, progress, lessonId, unanswered }: Props): { label: string; input: TurnInput } | null {
@@ -38,29 +40,74 @@ function stepButton({ plan, progress, lessonId, unanswered }: Props): { label: s
 }
 
 export function Controls(props: Props) {
-  const { plan, progress, lessonId, running, onSend, onOpenLesson } = props;
+  const { plan, progress, lessonId, running, onSend, onOpenLesson, onUpload, photoUrl } = props;
   const [text, setText] = useState("");
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const button = stepButton(props);
   const started = progress.lessons[lessonId] !== undefined;
   const done = progress.lessons[lessonId]?.step.kind === "done";
   const next = plan.lessons.find((l) => l.id !== lessonId && progress.lessons[l.id]?.step.kind !== "done");
 
+  const ready = !running && !uploading && (text.trim() !== "" || photos.length > 0);
   const send = () => {
-    if (!text.trim() || running) return;
-    onSend({ text: text.trim() });
+    if (!ready) return;
+    onSend(photos.length ? { text: text.trim(), images: photos } : { text: text.trim() });
     setText("");
+    setPhotos([]);
+  };
+  const add = async (files: Iterable<File>) => {
+    setProblem(null);
+    setUploading(true);
+    try {
+      for (const file of files) {
+        const name = await onUpload(file);
+        setPhotos((p) => [...p, name].slice(0, 5));
+      }
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+    setUploading(false);
   };
 
   return (
-    <div className="controls">
+    <div
+      className="controls"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (started && !running && e.dataTransfer.files.length) void add([...e.dataTransfer.files]);
+      }}
+    >
+      {photos.length > 0 && (
+        <div className="attached">
+          {photos.map((name) => (
+            <span key={name}>
+              <img alt="Photo to send" src={photoUrl(name)} />
+              <button aria-label="Remove photo" onClick={() => setPhotos((p) => p.filter((x) => x !== name))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {problem && <p className="problem">{problem}</p>}
       {started && (
         <textarea
           aria-label="Message"
-          placeholder="Ask a question or type your answer"
+          placeholder="Ask a question, or type, paste or drop in your answer"
           rows={3}
           value={text}
           disabled={running}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files];
+            if (!files.length) return;
+            e.preventDefault();
+            void add(files);
+          }}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
@@ -69,6 +116,25 @@ export function Controls(props: Props) {
         />
       )}
       <div className="buttons">
+        {started && (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*,.heic"
+              multiple
+              hidden
+              aria-label="Add photo"
+              onChange={(e) => {
+                void add([...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+            <button className="add-photo" disabled={running || uploading} onClick={() => picker.current!.click()}>
+              {uploading ? "Adding…" : "Attach photo"}
+            </button>
+          </>
+        )}
         {button && (
           <button className={started ? "" : "primary"} disabled={running} onClick={() => onSend(button.input)}>
             {button.label}
@@ -76,7 +142,7 @@ export function Controls(props: Props) {
         )}
         {done && next && <button onClick={() => onOpenLesson(next.id)}>Next lesson</button>}
         {started && (
-          <button className="primary" disabled={running || !text.trim()} onClick={send}>
+          <button className="primary" disabled={!ready} onClick={send}>
             Send
           </button>
         )}

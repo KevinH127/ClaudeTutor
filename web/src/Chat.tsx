@@ -36,7 +36,15 @@ const TeacherText = memo(({ text, drafting = false }: { text: string; drafting?:
 ));
 
 /** `streaming` is the reply being written now, or null when there is none. */
-export function Chat({ messages, streaming }: { messages: ChatMessage[]; streaming: string | null }) {
+export function Chat({
+  messages,
+  streaming,
+  photoUrl,
+}: {
+  messages: ChatMessage[];
+  streaming: string | null;
+  photoUrl: (name: string) => string;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
@@ -57,6 +65,11 @@ export function Chat({ messages, streaming }: { messages: ChatMessage[]; streami
           <TeacherText key={i} text={m.text} />
         ) : (
           <div key={i} className="student">
+            {m.images?.map((name) => (
+              <a key={name} href={photoUrl(name)} target="_blank">
+                <img alt="Your photo" src={photoUrl(name)} />
+              </a>
+            ))}
             {m.text}
           </div>
         ),

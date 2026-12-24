@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { FailReason, Plan, Progress, TurnEvent, TurnInput } from "../../shared/types.ts";
 import type { AgentOutcome, AgentRunner } from "../agents/runner.ts";
 import { teacherTools } from "../agents/teacherTools.ts";
@@ -7,6 +7,8 @@ import type { Settings } from "../settings.ts";
 import { today } from "./date.ts";
 import { directive } from "./directive.ts";
 import { applyEvent } from "./machine.ts";
+
+type Message = { text: string; images: string[] };
 
 export class BusyError extends Error {
   constructor() {
@@ -59,16 +61,19 @@ export class LessonService {
 
   private async runTurn(slug: string, lessonId: string, input: TurnInput, emit: (e: TurnEvent) => void) {
     const { store } = this;
-    let userText: string | null = null;
+    let message: Message | null = null;
 
     if ("text" in input) {
       if (!store.readProgress(slug).lessons[lessonId]) throw new Error("Start the lesson first.");
-      userText = input.text;
-      store.appendChat(slug, lessonId, { role: "user", text: userText, at: new Date().toISOString() });
+      message = { text: input.text, images: input.images ?? [] };
+      if (!message.images.every((name) => existsSync(store.photoPath(slug, lessonId, name))))
+        throw new Error("That photo is missing. Add it again.");
+      const images = message.images.length ? { images: message.images } : {};
+      store.appendChat(slug, lessonId, { role: "user", text: message.text, at: new Date().toISOString(), ...images });
     } else if (input.action === "retry") {
       // A message left without a reply is sent again.
       const last = store.readChat(slug, lessonId).at(-1);
-      if (last?.role === "user") userText = last.text;
+      if (last?.role === "user") message = { text: last.text, images: last.images ?? [] };
     } else {
       const progress = store.readProgress(slug);
       const alreadyStarted = input.action === "start" && progress.lessons[lessonId] !== undefined;
@@ -97,7 +102,7 @@ export class LessonService {
       afterQuestion = true;
     };
     try {
-      let outcome = await this.ask(slug, lessonId, userText, "", onText, onQuestion, emit);
+      let outcome = await this.ask(slug, lessonId, message, "", onText, onQuestion, emit);
       if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
         if (reply) onText("\n\n");
         const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
@@ -115,13 +120,14 @@ export class LessonService {
   private async ask(
     slug: string,
     lessonId: string,
-    userText: string | null,
+    message: Message | null,
     nudge: string,
     onText: (delta: string) => void,
     onQuestion: (question: string) => void,
     emit: (e: TurnEvent) => void,
   ): Promise<AgentOutcome> {
     const { store } = this;
+    const photos = message?.images.length ?? 0;
     const instructions = readFileSync("prompts/teacher.md", "utf8");
     // Claude keeps the instructions a chat began with, so later changes are sent as a message.
     const changed = store.readInstructions(slug, lessonId) !== instructions;
@@ -138,14 +144,15 @@ export class LessonService {
         {
           courseDir: store.dir(slug),
           systemPrompt: instructions,
-          prompt: userText ? `${userText}\n\n${app}` : app,
+          prompt: message ? `${message.text}\n\n${photos ? `(The student attached ${photos} photo${photos > 1 ? "s" : ""}.)\n\n` : ""}${app}` : app,
+          images: message?.images.map((name) => store.photoPath(slug, lessonId, name)),
           ...this.settings.teacher,
           resume,
           tools: teacherTools({
             store,
             slug,
             lessonId,
-            userTyped: userText !== null,
+            userTyped: message !== null,
             onShowPage: (file, page) => emit({ type: "page", file, page }),
             onQuestion,
             onProgress: (p) => emit({ type: "progress", progress: p }),

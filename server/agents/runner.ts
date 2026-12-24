@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   createSdkMcpServer,
   query,
@@ -13,6 +14,8 @@ export type AgentRequest = {
   courseDir: string;
   systemPrompt: string;
   prompt: string;
+  /** Paths of JPEG photos to show with the prompt. */
+  images?: string[];
   model: string;
   effort: Effort;
   tools?: SdkMcpToolDefinition<any>[];
@@ -44,6 +47,19 @@ export function failReason(code: string | undefined, message: string): FailReaso
   if (/ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|fetch failed|connection error|unable to connect/i.test(message))
     return "network";
   return "other";
+}
+
+/** One message with photos. It stays open until the reply is finished, so tools keep working. */
+async function* withImages(text: string, images: string[], finished: Promise<void>): AsyncGenerator<SDKUserMessage> {
+  const content = [
+    ...images.map((path) => ({
+      type: "image" as const,
+      source: { type: "base64" as const, media_type: "image/jpeg" as const, data: readFileSync(path, "base64") },
+    })),
+    { type: "text" as const, text },
+  ];
+  yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+  await finished;
 }
 
 export function createSdkRunner(settings: Settings): AgentRunner {
@@ -90,8 +106,11 @@ export function createSdkRunner(settings: Settings): AgentRunner {
       let errorCode: string | undefined;
       const fail = (message: string): AgentOutcome => ({ ok: false, reason: failReason(errorCode, message), message });
 
+      let finish = () => {};
+      const finished = new Promise<void>((r) => (finish = r));
       try {
-        for await (const m of query({ prompt: req.prompt, options })) {
+        const prompt = req.images?.length ? withImages(req.prompt, req.images, finished) : req.prompt;
+        for await (const m of query({ prompt, options })) {
           if (m.type === "system" && m.subtype === "init") {
             sessionId = m.session_id;
             onEvent({ type: "session", id: sessionId });
@@ -116,6 +135,8 @@ export function createSdkRunner(settings: Settings): AgentRunner {
         return fail("Claude stopped without finishing.");
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
+      } finally {
+        finish();
       }
     },
   };

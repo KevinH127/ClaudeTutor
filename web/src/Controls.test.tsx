@@ -13,14 +13,15 @@ const at = (step: Step | null, concepts: Progress["concepts"] = {}): Progress =>
   concepts,
   lessons: step ? { l1: { step, recap: [], sessionId: null, summary: null } } : {},
 });
-function show(progress: Progress, over: { running?: boolean; unanswered?: boolean } = {}) {
+function show(progress: Progress, over: { running?: boolean; unanswered?: boolean; onUpload?: (f: File) => Promise<string> } = {}) {
   const onSend = vi.fn<(i: TurnInput) => void>();
   const onOpenLesson = vi.fn();
+  const onUpload = over.onUpload ?? vi.fn(async (f: File) => `${f.name}-saved.jpg`);
   render(
     <Controls plan={plan} progress={progress} lessonId="l1" running={false} unanswered={false}
-      onSend={onSend} onOpenLesson={onOpenLesson} {...over} />,
+      onSend={onSend} onOpenLesson={onOpenLesson} photoUrl={(n) => `/p/${n}`} {...over} onUpload={onUpload} />,
   );
-  return { onSend, onOpenLesson };
+  return { onSend, onOpenLesson, onUpload };
 }
 const taught = { status: "taught" as const, date: null };
 
@@ -66,4 +67,29 @@ test("Enter sends the message, Shift+Enter adds a line", async () => {
 test("there is no text box before the lesson starts", () => {
   show(at(null));
   expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+const photo = new File(["x"], "sketch", { type: "image/png" });
+
+test("a photo can be added, previewed, and sent without text", async () => {
+  const { onSend } = show(at({ kind: "teaching", conceptId: "c1" }));
+  await userEvent.upload(screen.getByLabelText("Add photo"), photo);
+  expect(await screen.findByRole("img", { name: "Photo to send" })).toHaveAttribute("src", "/p/sketch-saved.jpg");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(onSend).toHaveBeenCalledWith({ text: "", images: ["sketch-saved.jpg"] });
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+test("a photo can be pasted, and removed again", async () => {
+  show(at({ kind: "teaching", conceptId: "c1" }));
+  await userEvent.click(screen.getByRole("textbox"));
+  await userEvent.paste({ files: [photo], getData: () => "" } as unknown as DataTransfer);
+  await userEvent.click(await screen.findByRole("button", { name: "Remove photo" }));
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+test("a photo that can't be used says why", async () => {
+  show(at({ kind: "teaching", conceptId: "c1" }), { onUpload: async () => { throw new Error("sketch isn't a photo"); } });
+  await userEvent.upload(screen.getByLabelText("Add photo"), photo);
+  expect(await screen.findByText("sketch isn't a photo")).toBeInTheDocument();
 });

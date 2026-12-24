@@ -1,6 +1,8 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import multer from "multer";
 import { z } from "zod";
 import type { ChatView, CourseView, Status, TurnEvent } from "../shared/types.ts";
 import type { AgentRunner } from "./agents/runner.ts";
@@ -9,6 +11,7 @@ import { unassignedSlides } from "./course/plan.ts";
 import { NotFoundError, type CourseStore } from "./course/store.ts";
 import { continueLessonId } from "./lesson/machine.ts";
 import { BusyError, LessonService } from "./lesson/service.ts";
+import { savePhoto } from "./lesson/photos.ts";
 import type { Settings } from "./settings.ts";
 
 export type AppDeps = {
@@ -18,8 +21,12 @@ export type AppDeps = {
   status: () => Promise<Status>;
 };
 
+const upload = multer({ dest: join(tmpdir(), "claude-tutor-uploads"), limits: { fileSize: 40 * 1024 * 1024 } });
+
 const turnInput = z.union([
-  z.strictObject({ text: z.string().trim().min(1) }),
+  z
+    .strictObject({ text: z.string().trim(), images: z.array(z.string().regex(/^[a-f0-9-]+\.jpg$/)).max(5).optional() })
+    .refine((m) => m.text || m.images?.length),
   z.strictObject({ action: z.enum(["start", "advance", "skip", "retry"]) }),
 ]);
 
@@ -72,6 +79,28 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
     res.json(view);
   });
 
+  app.post("/api/courses/:slug/lessons/:id/photos", upload.single("photo"), async (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: "Choose a photo first." });
+      return;
+    }
+    const { slug, id } = req.params as { slug: string; id: string };
+    try {
+      res.json({ name: await savePhoto(store, slug, id, req.file.path) });
+    } catch (e) {
+      if (e instanceof NotFoundError) throw e;
+      res.status(400).json({ error: `${req.file.originalname} couldn't be read as a photo.` });
+    } finally {
+      rmSync(req.file.path, { force: true });
+    }
+  });
+
+  app.get("/api/courses/:slug/lessons/:id/photos/:name", (req, res, next) => {
+    res.sendFile(resolve(store.photoPath(req.params.slug, req.params.id, req.params.name)), (e) => {
+      if (e && !res.headersSent) next(new NotFoundError("That photo isn't in this lesson."));
+    });
+  });
+
   app.post("/api/courses/:slug/lessons/:id/turn", async (req, res) => {
     const input = turnInput.safeParse(req.body);
     if (!input.success) {
@@ -92,7 +121,7 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
 
   const onError: ErrorRequestHandler = (e, _req, res, _next) => {
     const code =
-      e instanceof NotFoundError ? 404 : e instanceof BusyError ? 409 : e instanceof CourseFileError ? 422 : (e.status ?? 500);
+      e instanceof NotFoundError ? 404 : e instanceof multer.MulterError ? 400 : e instanceof BusyError ? 409 : e instanceof CourseFileError ? 422 : (e.status ?? 500);
     if (code === 500) console.error(e);
     if (res.headersSent) res.end();
     else res.status(code).json({ error: e.message });

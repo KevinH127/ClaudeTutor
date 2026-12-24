@@ -24,7 +24,6 @@ Today, studying with Claude means feeding a syllabus, slides and sometimes a tex
 - Past exam uploads. Claude writes questions from its own judgment of what an exam would ask.
 - Flashcards, schedules, reminders, or grade tracking.
 - PowerPoint files. Uploads are PDF only, except that the syllabus can also be pasted as text; slides in other formats are exported to PDF first **(call)**.
-- Photos of handwritten answers. Answers are typed **(call)**.
 
 ## What would make it a failure
 
@@ -120,6 +119,10 @@ Models and effort are settings, not fixed in code **(call)**.
 ### Diagrams
 
 Added after the first trial lesson, at the user's request. The teacher draws real pictures, never text-character ones. It describes state machines, graphs and trees in Graphviz, which lays them out, and draws anything else as SVG. The app shows both as images, so nothing inside a picture can run.
+
+### Photo answers
+
+Added after the first trial lesson, at the user's request. A message can include photos of handwritten work, by choosing, pasting or dropping them in. The app straightens and shrinks them, converts iPhone photos, and keeps them with the lesson. The teacher shows how it read a drawing before marking it.
 
 ### The app controls the lesson steps
 

@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, expect, test } from "vitest";
 import { createApp } from "./app.ts";
@@ -86,4 +88,41 @@ test("a broken course file is explained", async () => {
   const res = await request(app).get(`/api/courses/${slug}`);
   expect(res.status).toBe(422);
   expect(res.body.error).toContain("course.md");
+});
+
+/** A 40x20 photo stored sideways, the way phones do it. */
+const sideways = () =>
+  sharp({ create: { width: 40, height: 20, channels: 3, background: "white" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+const photosUrl = () => `/api/courses/${slug}/lessons/l1/photos`;
+
+test("a photo is straightened, saved, and can be sent in a message", async () => {
+  const { body, status } = await request(app).post(photosUrl()).attach("photo", await sideways(), "IMG_1.JPG");
+  expect(status).toBe(200);
+  const shown = await request(app).get(`${photosUrl()}/${body.name}`);
+  expect(shown.headers["content-type"]).toContain("image/jpeg");
+  expect(await sharp(shown.body).metadata()).toMatchObject({ width: 20, height: 40 });
+
+  runner.replies.push({ text: "Welcome" }, { text: "Nice" });
+  await request(app).post(turnUrl()).send({ action: "start" });
+  await request(app).post(turnUrl()).send({ text: "", images: [body.name] });
+  expect(runner.requests[1]!.images).toHaveLength(1);
+});
+
+test.runIf(process.platform === "darwin")("an iPhone photo (HEIC) works", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "heic-"));
+  writeFileSync(join(dir, "a.jpg"), await sideways());
+  execFileSync("sips", ["-s", "format", "heic", join(dir, "a.jpg"), "--out", join(dir, "a.heic")], { stdio: "ignore" });
+  const res = await request(app).post(photosUrl()).attach("photo", join(dir, "a.heic"));
+  expect(res.status).toBe(200);
+  const shown = await request(app).get(`${photosUrl()}/${res.body.name}`);
+  expect((await sharp(shown.body).metadata()).format).toBe("jpeg");
+});
+
+test("files that aren't photos, and unsafe names, are refused", async () => {
+  const res = await request(app).post(photosUrl()).attach("photo", Buffer.from("hi"), "notes.jpg");
+  expect(res.status).toBe(400);
+  expect(res.body.error).toContain("notes.jpg");
+  expect((await request(app).get(`${photosUrl()}/..%2f..%2fcourse.md`)).status).toBe(404);
+  expect((await request(app).post(turnUrl()).send({ text: "", images: ["../x.jpg"] })).status).toBe(400);
+  expect((await request(app).post(turnUrl()).send({ text: "", images: [] })).status).toBe(400);
 });

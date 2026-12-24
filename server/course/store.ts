@@ -119,6 +119,13 @@ export class CourseStore {
     appendFileSync(this.sessionPath(slug, lessonId, "jsonl"), JSON.stringify(m) + "\n");
   }
 
+  photoPath(slug: string, lessonId: string, name: string): string {
+    if (!/^[a-f0-9-]+\.jpg$/.test(name)) throw new NotFoundError("Unknown photo.");
+    const dir = this.sessionPath(slug, lessonId, "photos");
+    mkdirSync(dir, { recursive: true });
+    return join(dir, name);
+  }
+
   /** The teaching instructions this lesson's chat last received. */
   readInstructions(slug: string, lessonId: string): string | null {
     const path = this.sessionPath(slug, lessonId, "instructions.md");
