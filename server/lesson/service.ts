@@ -80,16 +80,28 @@ export class LessonService {
     }
 
     let reply = "";
+    let afterQuestion = false;
     const onText = (delta: string) => {
+      if (afterQuestion) {
+        delta = delta.trimStart();
+        if (!delta) return;
+        delta = `\n\n${delta}`;
+        afterQuestion = false;
+      }
       reply += delta;
       emit({ type: "text", delta });
     };
+    const onQuestion = (question: string) => {
+      const plain = (t: string) => t.replace(/\s+/g, " ").trim();
+      if (!plain(reply).includes(plain(question))) onText((reply ? "\n\n" : "") + question);
+      afterQuestion = true;
+    };
     try {
-      let outcome = await this.ask(slug, lessonId, userText, "", onText, emit);
+      let outcome = await this.ask(slug, lessonId, userText, "", onText, onQuestion, emit);
       if (outcome.ok && this.stepUnfinished(slug, lessonId)) {
         if (reply) onText("\n\n");
         const nudge = "You stopped before finishing this step. If you already wrote the question or closing words, don't repeat them; just call the tool. ";
-        outcome = await this.ask(slug, lessonId, null, nudge, onText, emit);
+        outcome = await this.ask(slug, lessonId, null, nudge, onText, onQuestion, emit);
       }
       if (!outcome.ok)
         emit({ type: "error", reason: outcome.reason, message: failMessage(outcome.reason, outcome.message) });
@@ -106,6 +118,7 @@ export class LessonService {
     userText: string | null,
     nudge: string,
     onText: (delta: string) => void,
+    onQuestion: (question: string) => void,
     emit: (e: TurnEvent) => void,
   ): Promise<AgentOutcome> {
     const { store } = this;
@@ -126,6 +139,7 @@ export class LessonService {
             lessonId,
             userTyped: userText !== null,
             onShowPage: (file, page) => emit({ type: "page", file, page }),
+            onQuestion,
             onProgress: (p) => emit({ type: "progress", progress: p }),
           }),
         },

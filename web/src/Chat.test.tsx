@@ -26,3 +26,11 @@ test("shows that Claude is working before any text arrives", () => {
   render(<Chat messages={[]} streaming="" />);
   expect(screen.getByRole("status")).toHaveTextContent("Claude is thinking");
 });
+
+test("math on its own line is centered, including inside lists and over several lines", () => {
+  const text = "Then\n$$A v = \\lambda v.$$\nand\n\n1. first\n\n   $$x = 1$$\n2. second\n\n$$\\begin{pmatrix} 1 \\\\\n2 \\end{pmatrix}$$";
+  const { container } = render(<Chat messages={teacher(text)} streaming={null} />);
+  expect(container.querySelectorAll(".katex-display").length).toBe(3);
+  expect(container.querySelectorAll(".katex-error").length).toBe(0);
+  expect(container.querySelectorAll("ol > li").length).toBe(2);
+});

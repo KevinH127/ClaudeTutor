@@ -37,13 +37,13 @@ export function directive(plan: Plan, progress: Progress, lessonId: string): str
     }
     case "concept_question":
       if (step.question === null)
-        return `Ask exactly one exam-style question on "${concept(step.conceptId).title}", then call question_asked with conceptIds ["${step.conceptId}"] and wait for the answer.`;
+        return `Ask exactly one exam-style question on "${concept(step.conceptId).title}" by calling ask_question with conceptIds ["${step.conceptId}"]. Then stop and wait for the answer.`;
       return marking(step.question, `on "${concept(step.conceptId).title}"`);
     case "concept_done":
       return `The question on "${concept(step.conceptId).title}" is finished. Do not start the next concept. Answer anything the student asks. If they ask to move on, call advance.`;
     case "lesson_question":
       if (step.question === null)
-        return `All concepts are taught. Ask an exam-style question on the lesson as a whole, question ${step.number} of 2, combining ideas from more than one concept where possible${step.number === 2 ? " and different from the first" : ""}. Then call question_asked with the IDs of the concepts it tests, and wait for the answer. Concept IDs: ${ids}.`;
+        return `All concepts are taught. Ask an exam-style question on the lesson as a whole, question ${step.number} of 2, combining ideas from more than one concept where possible${step.number === 2 ? " and different from the first" : ""}. Ask it by calling ask_question with the IDs of the concepts it tests. Then stop and wait for the answer. Concept IDs: ${ids}.`;
       return marking(step.question, `on the whole lesson, ${step.number} of 2. Concept IDs: ${ids}`);
     case "summary":
       return `Both lesson questions are finished. Close the lesson in two or three sentences, then call save_summary with a short note for the next lesson's teacher: what was covered, what the student found hard, and which explanations helped.`;

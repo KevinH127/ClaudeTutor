@@ -30,7 +30,7 @@ async function send(input: TurnInput, ...replies: Reply[]) {
   await service.turn(slug, "l1", input, (e) => events.push(e));
   return events;
 }
-const asks: Call = { name: "question_asked", input: { question: "Q?", conceptIds: ["c1"] } };
+const asks: Call = { name: "ask_question", input: { question: "Q?", conceptIds: ["c1"] } };
 const correct: Call = { name: "record_answer", input: { correct: true, note: "", flag: [] } };
 const limit: Reply = { fail: { ok: false, reason: "limit", message: "You've hit your limit" } };
 
@@ -57,9 +57,30 @@ test("the button moves the lesson on before the teacher runs, and the teacher ca
   await send({ action: "advance" }, { text: "Q?", calls: [asks, { name: "advance" }] });
   expect(runner.requests[1]!.prompt).toContain("exactly one exam-style question");
   expect(runner.toolResults).toEqual([
-    { name: "question_asked", isError: false },
+    { name: "ask_question", isError: false },
     { name: "advance", isError: true },
   ]);
+});
+
+test("the app shows the question when the teacher only gives it to the tool", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  const ask: Call = { name: "ask_question", input: { question: "Find $k$.\n\nShow your working.", conceptIds: ["c1"] } };
+  const events = await send({ action: "advance" }, { text: "Here it is:", calls: [ask] });
+  expect(chat().at(-1)).toEqual(["teacher", "Here it is:\n\nFind $k$.\n\nShow your working."]);
+  expect(events).toContainEqual({ type: "text", delta: "\n\nFind $k$.\n\nShow your working." });
+});
+
+test("text after the question starts a new paragraph", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  await send({ action: "advance" }, { calls: [asks], after: "Take your time." });
+  expect(chat().at(-1)).toEqual(["teacher", "Q?\n\nTake your time."]);
+});
+
+test("a question the teacher already wrote isn't shown twice", async () => {
+  await send({ action: "start" }, { text: "Welcome" });
+  const ask: Call = { name: "ask_question", input: { question: "Find $k$. Show your working.", conceptIds: ["c1"] } };
+  await send({ action: "advance" }, { text: "**Question.** Find $k$.\n\nShow your working.", calls: [ask] });
+  expect(chat().at(-1)).toEqual(["teacher", "**Question.** Find $k$.\n\nShow your working."]);
 });
 
 test("a button that doesn't fit the step is refused without running the teacher", async () => {

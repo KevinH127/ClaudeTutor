@@ -4,6 +4,8 @@ export type Call = { name: string; input?: object };
 export type Reply = {
   text?: string;
   calls?: Call[];
+  /** Text written after the calls. */
+  after?: string;
   fail?: Extract<AgentOutcome, { ok: false }>;
   structured?: unknown;
   /** Holds the reply back until this resolves. */
@@ -30,6 +32,7 @@ export class FakeRunner implements AgentRunner {
       const r = await req.tools!.find((t) => t.name === c.name)!.handler((c.input ?? {}) as never, {});
       this.toolResults.push({ name: c.name, isError: r.isError ?? false });
     }
+    if (reply.after) onEvent({ type: "text", delta: reply.after });
     return { ok: true, sessionId, text: reply.text ?? "", structured: reply.structured };
   }
 }

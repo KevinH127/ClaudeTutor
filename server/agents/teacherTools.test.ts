@@ -24,7 +24,7 @@ function play(...events: LessonEvent[]) {
   }
 }
 function turn(over: Partial<TurnContext> = {}) {
-  const ctx = { store, slug, lessonId: "l1", userTyped: true, onShowPage: vi.fn(), onProgress: vi.fn(), ...over };
+  const ctx = { store, slug, lessonId: "l1", userTyped: true, onShowPage: vi.fn(), onProgress: vi.fn(), onQuestion: vi.fn(), ...over };
   const tools = teacherTools(ctx);
   const call = async (name: string, input: object = {}) => {
     const r = await tools.find((t) => t.name === name)!.handler(input as never, {});
@@ -66,10 +66,13 @@ test("advance is refused in the same turn as record_answer", async () => {
 });
 
 test("a question can be asked in the same turn as advance", async () => {
-  const { call } = turn();
+  const { ctx, call } = turn();
   await call("advance");
-  expect((await call("question_asked", { question: "Q?", conceptIds: ["c1"] })).isError).toBe(false);
+  expect((await call("ask_question", { question: "Q?", conceptIds: ["c1"] })).isError).toBe(false);
   expect(step()).toMatchObject({ kind: "concept_question", question: "Q?" });
+  expect(ctx.onQuestion).toHaveBeenCalledExactlyOnceWith("Q?");
+  expect((await call("ask_question", { question: "Another?", conceptIds: ["c1"] })).isError).toBe(true);
+  expect(ctx.onQuestion).toHaveBeenCalledOnce();
 });
 
 test("a refused call changes nothing", async () => {

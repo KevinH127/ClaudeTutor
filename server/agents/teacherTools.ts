@@ -14,6 +14,8 @@ export type TurnContext = {
   userTyped: boolean;
   onShowPage: (file: string, page: number) => void;
   onProgress: (p: Progress) => void;
+  /** Shows an accepted question to the student. */
+  onQuestion: (question: string) => void;
 };
 
 const say = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], isError });
@@ -48,10 +50,14 @@ export function teacherTools(ctx: TurnContext): SdkMcpToolDefinition<any>[] {
       },
     ),
     tool(
-      "question_asked",
-      "Report the exam-style question you have just asked the student.",
-      { question: z.string(), conceptIds: z.array(z.string()).describe("Concepts the question tests") },
-      async (input) => apply({ type: "question_asked", ...input }),
+      "ask_question",
+      "Ask the student an exam-style question. This shows it to them, so don't also write it in your message.",
+      { question: z.string().describe("The full question, formatted like your messages"), conceptIds: z.array(z.string()).describe("Concepts the question tests") },
+      async (input) => {
+        const result = apply({ type: "question_asked", ...input });
+        if (!result.isError) ctx.onQuestion(input.question);
+        return result;
+      },
     ),
     tool(
       "record_answer",

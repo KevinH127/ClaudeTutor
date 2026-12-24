@@ -4,10 +4,16 @@ import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import type { ChatMessage } from "../../shared/types.ts";
 
+/** Puts $$...$$ that stands alone on separate lines, which is what centers it. */
+const centerMath = (text: string) =>
+  text.replace(/^([ \t]*)\$\$([^$]+?)\$\$([.,]?)[ \t]*$/gm, (_all, indent: string, math: string, end: string) =>
+    ["", "$$", ...(math.trim() + end).split("\n"), "$$", ""].map((l) => indent + l).join("\n"),
+  );
+
 const TeacherText = memo(({ text }: { text: string }) => (
   <div className="teacher">
     <Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
-      {text}
+      {centerMath(text)}
     </Markdown>
   </div>
 ));
