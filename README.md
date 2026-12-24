@@ -15,7 +15,7 @@ To ask something without affecting the lesson, click **Side chat** at the top of
 ClaudeTutor splits the work of teaching a course across three Claude agents. They share the course's files, and the app controls what each one can do.
 
 ```mermaid
-flowchart LR
+flowchart TD
   M[Syllabus, slides, textbook] --> R[Reader]
   R -->|drafts plan| H{You approve}
   H -->|ask for changes| R
