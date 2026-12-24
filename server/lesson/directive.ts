@@ -2,7 +2,7 @@ import { currentStep } from "../../shared/lesson.ts";
 import type { Lesson, Plan, Progress, Review } from "../../shared/types.ts";
 
 /** The lesson's files, as paths the teacher can open. */
-function fileList(lesson: Lesson): string {
+export function fileList(lesson: Lesson): string {
   const files = [
     ...lesson.slides.map((s) => `materials/${s}`),
     ...lesson.textbook.map((t) => `materials/${t.file}, pages ${t.startPage}-${t.endPage} (${t.label})`),

@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 const KEY = "chat-width";
 const clamp = (percent: number) => Math.min(75, Math.max(30, Math.round(percent)));
 
-/** Drag, or use the arrow keys, to share the space between the chat and the slides. */
+/** Drag, or use the arrow keys, to share the space between the lesson and what is beside it. */
 export function Divider() {
   const line = useRef<HTMLDivElement>(null);
   const [percent, setPercent] = useState(() => clamp(Number(localStorage.getItem(KEY)) || 55));
@@ -19,7 +19,7 @@ export function Divider() {
       className="divider"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize chat and slides"
+      aria-label="Resize the two sides"
       aria-valuenow={percent}
       aria-valuemin={30}
       aria-valuemax={75}

@@ -6,6 +6,7 @@ import remarkMath from "remark-math";
 import { asksQuestion } from "../../shared/lesson.ts";
 import type { ChatMessage } from "../../shared/types.ts";
 import { Diagram } from "./Diagram.tsx";
+import { Visual } from "./Visual.tsx";
 
 /** Puts $$...$$ that stands alone on separate lines, which is what centers it. */
 const centerMath = (text: string) =>
@@ -16,8 +17,9 @@ const centerMath = (text: string) =>
 const drawings = (drafting: boolean): Components => ({
   pre({ children, node: _node, ...props }) {
     const { className, children: source } = (children as ReactElement<{ className?: string; children?: string }>).props;
-    const kind = /language-(dot|svg)\b/.exec(className ?? "")?.[1] as "dot" | "svg" | undefined;
+    const kind = /language-(dot|svg|visual)\b/.exec(className ?? "")?.[1] as "dot" | "svg" | "visual" | undefined;
     if (!kind) return <pre {...props}>{children}</pre>;
+    if (kind === "visual") return <Visual source={String(source).trim()} drafting={drafting} />;
     return <Diagram kind={kind} source={String(source).trim()} drafting={drafting} />;
   },
 });
@@ -61,16 +63,18 @@ type Props = {
   jump?: { index: number; n: number } | null;
   /** The reply being written now, or null when there is none. */
   streaming: string | null;
-  photoUrl: (name: string) => string;
+  photoUrl?: (name: string) => string;
+  /** Who the replies are from. */
+  from?: string;
 };
 
-export function Chat({ messages, questions = [], headings = [], jump = null, streaming, photoUrl }: Props) {
+export function Chat({ messages, questions = [], headings = [], jump = null, streaming, photoUrl = String, from = "Tutor" }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
   const asks = (text: string) => questions.some((q) => asksQuestion({ text }, q));
   const look = (text: string) =>
-    asks(text) ? { who: "Exam question", className: "teacher asks" } : { who: "Tutor", className: "teacher" };
+    asks(text) ? { who: "Exam question", className: "teacher asks" } : { who: from, className: "teacher" };
 
   /** Puts the top of a message, with its heading, at the top of the chat. */
   const goTo = (message: HTMLElement | undefined) => {

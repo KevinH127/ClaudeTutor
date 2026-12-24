@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, expect, test } from "vitest";
@@ -16,9 +16,15 @@ import { makePdf } from "./testing/makePdf.ts";
 let store: CourseStore;
 let slug: string;
 let runner: FakeRunner;
+let trashed: string[];
 let app: ReturnType<typeof createApp>;
 beforeEach(() => {
-  store = new CourseStore(mkdtempSync(join(tmpdir(), "app-")));
+  trashed = [];
+  // Stands in for the Trash, so tests never touch the real one.
+  store = new CourseStore(mkdtempSync(join(tmpdir(), "app-")), (path) => {
+    renameSync(path, join(mkdtempSync(join(tmpdir(), "trash-")), basename(path)));
+    trashed.push(basename(path));
+  });
   slug = store.create("Linear Algebra");
   store.writePlan(slug, samplePlan());
   store.writeDraft(slug, null);
@@ -265,4 +271,195 @@ test("an edit or approval based on an older draft is refused", async () => {
   expect((await request(app).post(`${draftUrl}/approve?rev=${rev}`)).status).toBe(409);
   expect(store.readDraft(slug)!.plan.details).toBe("Tab A");
   expect((await request(app).post(`${draftUrl}/approve?rev=${first.body.rev}`)).status).toBe(200);
+});
+
+test("deleting a course moves its folder to the Trash and leaves other courses alone", async () => {
+  const other = store.create("Biology");
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(200);
+  expect(trashed).toEqual([slug]);
+  expect(store.list().map((c) => c.slug)).toEqual([other]);
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(404);
+});
+
+test("a course with a broken file can still be deleted", async () => {
+  writeFileSync(join(store.dir(slug), "course.md"), "broken");
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(200);
+  expect(store.list()).toEqual([]);
+});
+
+test("a deleted file leaves the plan and any waiting draft, and progress is kept", async () => {
+  store.writeProgress(slug, { ...store.readProgress(slug), concepts: { c1: { status: "taught", date: null } } });
+  store.writeDraft(slug, { state: "ready", message: "", plan: samplePlan() });
+  const { rev } = store.readDraft(slug)!;
+  writeFileSync(join(store.dir(slug), "materials/textbook/lay.pdf"), pdf());
+  const url = `/api/courses/${slug}/materials`;
+  expect((await request(app).delete(`${url}/slides/lecture1.pdf`)).status).toBe(200);
+  expect((await request(app).delete(`${url}/textbook/lay.pdf`)).status).toBe(200);
+  expect(trashed).toEqual(["lecture1.pdf", "lay.pdf"]);
+  expect(store.materials(slug)).toMatchObject({ slides: ["slides/extra.pdf"], textbook: [] });
+  for (const plan of [store.readPlan(slug)!, store.readDraft(slug)!.plan]) {
+    expect(plan.lessons[0]).toEqual({ ...samplePlan().lessons[0], slides: [], textbook: [] });
+    expect(plan.lessons[1]).toEqual(samplePlan().lessons[1]);
+  }
+  expect(store.readDraft(slug)!.rev).not.toBe(rev);
+  expect(store.readProgress(slug).concepts.c1!.status).toBe("taught");
+});
+
+test("deleting the syllabus removes both the PDF and the pasted text", async () => {
+  store.writeSyllabus(slug, "Week 1");
+  writeFileSync(store.materialPath(slug, "syllabus.pdf"), pdf());
+  expect((await request(app).delete(`/api/courses/${slug}/materials/syllabus`)).status).toBe(200);
+  expect(trashed.sort()).toEqual(["syllabus.md", "syllabus.pdf"]);
+  expect(store.materials(slug).syllabus).toBe(false);
+  expect((await request(app).delete(`/api/courses/${slug}/materials/syllabus`)).status).toBe(404);
+});
+
+test("only the course's own materials can be deleted", async () => {
+  const url = `/api/courses/${slug}/materials`;
+  for (const path of ["slides/none.pdf", "slides", "%2e%2e%2fcourse.md", "slides%2f..%2f..%2fcourse.md"])
+    expect((await request(app).delete(`${url}/${path}`)).status).toBe(404);
+  expect((await request(app).delete(`${url}/slides/extra.pdf`).set("Origin", "https://evil.example")).status).toBe(403);
+  expect(trashed).toEqual([]);
+  expect(existsSync(join(store.dir(slug), "course.md"))).toBe(true);
+});
+
+test("nothing is deleted while Claude is using the course", async () => {
+  const refused = async () => {
+    expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(409);
+    expect((await request(app).delete(`/api/courses/${slug}/materials/slides/extra.pdf`)).status).toBe(409);
+    expect(trashed).toEqual([]);
+  };
+  let release = () => {};
+  runner.replies.push({ text: "Welcome", wait: new Promise<void>((r) => (release = r)) });
+  const turn = request(app).post(turnUrl()).send({ action: "start" }).then((r) => r);
+  await expect.poll(() => runner.requests.length).toBe(1);
+  await refused();
+  release();
+  await turn;
+
+  store.writeSyllabus(slug, "Week 1");
+  const fail = { ok: false as const, reason: "limit" as const, message: "x" };
+  const wait = new Promise<void>((r) => (release = r));
+  runner.replies = [{ fail, wait }, { fail, wait }];
+  await request(app).post(`/api/courses/${slug}/draft`);
+  await refused();
+  release();
+  await expect.poll(() => store.readDraft(slug)?.state).toBe("failed");
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(200);
+});
+
+test("a file that can't be moved to the Trash stays in the plan", async () => {
+  const stuck = new CourseStore(dirname(store.dir(slug)), () => {
+    throw new Error("no Trash");
+  });
+  expect(() => stuck.deleteMaterial(slug, "slides/lecture1.pdf")).toThrow();
+  expect(store.readPlan(slug)).toEqual(samplePlan());
+});
+
+const bare = () => ({ ...samplePlan(), lessons: samplePlan().lessons.map((l) => ({ ...l, slides: [], textbook: [] })) });
+
+test("an approved plan can be opened for editing, then changed by asking", async () => {
+  store.writePlan(slug, bare());
+  const url = `/api/courses/${slug}/draft`;
+  const { rev } = (await request(app).post(`${url}/edit`)).body;
+  expect(store.readDraft(slug)).toMatchObject({ state: "ready", plan: bare(), rev });
+  // Opening it again keeps the edits already waiting.
+  expect((await request(app).post(`${url}/edit`)).body.rev).toBe(rev);
+  expect((await request(app).post(`${url}/revise?rev=old`).send({ request: "x" })).status).toBe(409);
+  expect((await request(app).post(`${url}/revise?rev=${rev}`).send({ request: " " })).status).toBe(400);
+  const changed = { ...bare(), lessons: bare().lessons.toReversed(), summary: "Reversed." };
+  runner.replies = [{ structured: changed }];
+  expect((await request(app).post(`${url}/revise?rev=${rev}`).send({ request: "Reverse it" })).status).toBe(202);
+  await expect.poll(() => store.readDraft(slug)!.note).toBe("Reversed.");
+  expect(store.readPlan(slug)).toEqual(bare());
+
+  // Undoing puts the old plan back with the same IDs.
+  const now = store.readDraft(slug)!;
+  await request(app).put(`${url}?rev=${now.rev}`).send(now.undo);
+  expect(store.readDraft(slug)!.plan).toEqual(bare());
+});
+
+test("a course without an approved plan can't be opened for editing", async () => {
+  const fresh = store.create("New");
+  store.writeDraft(fresh, null);
+  expect((await request(app).post(`/api/courses/${fresh}/draft/edit`)).status).toBe(400);
+});
+
+const sideUrl = () => turnUrl().replace("/turn", "/side");
+
+test("the side chat sees the lesson but never changes it", async () => {
+  runner.replies = [{ text: "A DFA has five parts." }, { text: "Q stands for states." }, { text: "Yes." }];
+  await request(app).post(turnUrl()).send({ action: "start" });
+  const progress = store.readProgress(slug);
+  const chat = store.readChat(slug, "l1");
+  const res = await request(app).post(sideUrl()).send({ text: "What is Q?" });
+  expect(res.text).toContain("Q stands for states.");
+  const asked = runner.requests[1]!;
+  expect(asked.model).toBe(loadSettings().side.model);
+  expect(asked.resume).toBeUndefined();
+  expect(asked.tools).toBeUndefined();
+  for (const part of ["A DFA has five parts.", "What is Q?", "Eigenvalues"]) expect(asked.prompt).toContain(part);
+  await request(app).post(sideUrl()).send({ text: "Is it finite?" });
+  expect(runner.requests[2]!.prompt).toContain("Q stands for states.");
+  expect(store.readProgress(slug)).toEqual(progress);
+  expect(store.readChat(slug, "l1")).toEqual(chat);
+  const { body } = await request(app).get(sideUrl());
+  expect(body.running).toBe(false);
+  expect(body.messages.map((m: { text: string }) => m.text)).toEqual(["What is Q?", "Q stands for states.", "Is it finite?", "Yes."]);
+  await request(app).delete(sideUrl());
+  expect((await request(app).get(sideUrl())).body.messages).toEqual([]);
+  expect(store.readChat(slug, "l1")).toEqual(chat);
+});
+
+test("the side chat knows about a waiting exam question", async () => {
+  store.writeProgress(slug, {
+    ...store.readProgress(slug),
+    lessons: { l1: { step: { kind: "concept_question", conceptId: "c1", question: "Find k." }, recap: [], sessionId: null, summary: null } },
+  });
+  runner.replies = [{ text: "Try it." }];
+  await request(app).post(sideUrl()).send({ text: "What's k?" });
+  expect(runner.requests[0]!.prompt).toMatch(/hasn't answered.*"Find k\."/);
+});
+
+test("the side chat works while the tutor is replying, one question at a time", async () => {
+  let release = () => {};
+  const wait = new Promise<void>((r) => (release = r));
+  runner.replies = [{ text: "Welcome", wait }, { text: "Answer", wait }];
+  const main = request(app).post(turnUrl()).send({ action: "start" }).then((r) => r);
+  await expect.poll(() => runner.requests.length).toBe(1);
+  const side = request(app).post(sideUrl()).send({ text: "Hm?" }).then((r) => r);
+  await expect.poll(() => runner.requests.length).toBe(2);
+  expect((await request(app).get(sideUrl())).body).toMatchObject({ running: true, messages: [{ role: "user", text: "Hm?" }] });
+  expect((await request(app).post(sideUrl()).send({ text: "And?" })).status).toBe(409);
+  expect((await request(app).delete(sideUrl())).status).toBe(409);
+  release();
+  await Promise.all([main, side]);
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(200);
+});
+
+test("a course can't be deleted while its side chat is answering", async () => {
+  let release = () => {};
+  runner.replies = [{ text: "Answer", wait: new Promise<void>((r) => (release = r)) }];
+  const side = request(app).post(sideUrl()).send({ text: "Hm?" }).then((r) => r);
+  await expect.poll(() => runner.requests.length).toBe(1);
+  expect((await request(app).delete(`/api/courses/${slug}`)).status).toBe(409);
+  release();
+  await side;
+});
+
+test("a side question that fails isn't saved, so it can be sent again", async () => {
+  runner.replies = [{ fail: { ok: false, reason: "limit", message: "x" } }];
+  const res = await request(app).post(sideUrl()).send({ text: "Hm?" });
+  expect(res.text).toContain("usage limit");
+  expect((await request(app).get(sideUrl())).body).toEqual({ messages: [], running: false });
+  expect((await request(app).post(sideUrl()).send({ text: " " })).status).toBe(400);
+  expect((await request(app).post(sideUrl().replace("l1", "l99")).send({ text: "Hm?" })).status).toBe(404);
+});
+
+test("the side chat isn't sent the code of the lesson's visuals", async () => {
+  runner.replies = [{ text: "Look:\n\n```visual\n<b>code</b>\n```\n\nSee?" }, { text: "Yes." }];
+  await request(app).post(turnUrl()).send({ action: "start" });
+  await request(app).post(sideUrl()).send({ text: "Hm?" });
+  expect(runner.requests[1]!.prompt).toContain("[interactive visual]\n\nSee?");
+  expect(runner.requests[1]!.prompt).not.toContain("<b>code</b>");
 });

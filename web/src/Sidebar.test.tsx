@@ -21,7 +21,7 @@ const courses = [
   { slug: "bio", name: "Biology", error: "course.md has a problem" },
 ];
 function show() {
-  const props = { onOpenCourse: vi.fn(), onOpenLesson: vi.fn(), onAddCourse: vi.fn(), onAddMaterials: vi.fn() };
+  const props = { onOpenCourse: vi.fn(), onOpenLesson: vi.fn(), onAddCourse: vi.fn(), onMaterials: vi.fn() };
   render(<Sidebar courses={courses} view={view} lessonId="l1" {...props} />);
   return props;
 }
@@ -33,9 +33,12 @@ test("numbers lessons and concepts, and shows how each went", () => {
   expect(screen.getByRole("button", { name: /2\. Diagonalization/ })).toBeInTheDocument();
 });
 
-test("Continue opens the lesson to continue", async () => {
+test("offers the lesson to continue, by number, only when it isn't the one open", async () => {
   const props = show();
-  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+  cleanup();
+  render(<Sidebar courses={courses} view={view} lessonId="l2" {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Continue lesson 1" }));
   expect(props.onOpenLesson).toHaveBeenCalledWith("l1");
 });
 
@@ -48,7 +51,7 @@ test("a plan waiting for review can be opened, without blocking lessons", async 
   const onReview = vi.fn();
   const waiting = { ...view, draft: { state: "ready" as const, message: "", plan: samplePlan(), rev: "r" } };
   render(<Sidebar courses={courses} view={waiting} lessonId="l1" onOpenCourse={vi.fn()} onOpenLesson={vi.fn()} onReview={onReview} />);
-  expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /1\. Eigenvalues/ })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Review new plan" }));
   expect(onReview).toHaveBeenCalled();
 });
@@ -62,4 +65,23 @@ test("covered and current concepts can be opened, later ones can't", async () =>
   expect(onOpenConcept).toHaveBeenCalledWith("c1");
   expect(screen.getByRole("button", { name: "1.2 Characteristic polynomial" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "1.3 Later" })).toBeNull();
+});
+
+test("every course has a delete button, open or not", async () => {
+  const onDeleteCourse = vi.fn();
+  render(<Sidebar courses={courses} view={view} lessonId="l1" onOpenCourse={vi.fn()} onOpenLesson={vi.fn()} onDeleteCourse={onDeleteCourse} />);
+  await userEvent.click(screen.getByRole("button", { name: "Delete Linear Algebra" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete Biology" }));
+  expect(onDeleteCourse.mock.calls.map(([c]) => c)).toEqual(courses);
+});
+
+test("the plan can be edited any time, and says when changes are waiting", async () => {
+  const onReview = vi.fn();
+  const props = { courses, lessonId: "l1", onOpenCourse: vi.fn(), onOpenLesson: vi.fn(), onReview };
+  render(<Sidebar {...props} view={view} />);
+  await userEvent.click(screen.getByRole("button", { name: "Edit plan" }));
+  expect(onReview).toHaveBeenCalled();
+  cleanup();
+  render(<Sidebar {...props} view={view} edited />);
+  expect(screen.getByRole("button", { name: "Review new plan" })).toBeInTheDocument();
 });

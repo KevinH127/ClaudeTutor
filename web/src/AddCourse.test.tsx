@@ -76,9 +76,9 @@ test("a file that is already in the course asks whether to replace it", async ()
   };
   const onStarted = show(view);
   expect(screen.getByText("lecture1.pdf")).toBeInTheDocument();
-  const update = screen.getByRole("button", { name: "Update the plan" });
-  expect(update).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save and update the plan" })).toBeNull();
   await userEvent.upload(screen.getByLabelText("Slides"), pdf("lecture1.pdf"));
+  const update = screen.getByRole("button", { name: "Save and update the plan" });
   await userEvent.click(update);
   expect(onStarted).not.toHaveBeenCalled();
   await userEvent.click(await screen.findByRole("button", { name: "Replace lecture1.pdf" }));
@@ -95,13 +95,13 @@ test("a corrected syllabus replaces the old one, unless both kinds are given tog
   };
   show(view);
   await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Fixed");
-  await userEvent.click(screen.getByRole("button", { name: "Update the plan" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save and update the plan" }));
   expect(api.saveSyllabus).toHaveBeenLastCalledWith("la", "Fixed", true);
   cleanup();
   show(view);
   await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Fixed");
   await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("s.pdf"));
-  await userEvent.click(screen.getByRole("button", { name: "Update the plan" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save and update the plan" }));
   expect(api.saveSyllabus).toHaveBeenLastCalledWith("la", "Fixed", false);
 });
 
@@ -113,7 +113,7 @@ test("choosing to keep the old syllabus PDF really keeps it", async () => {
   });
   await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "More");
   await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("s.pdf"));
-  const update = screen.getByRole("button", { name: "Update the plan" });
+  const update = screen.getByRole("button", { name: "Save and update the plan" });
   await userEvent.click(update);
   await userEvent.click(await screen.findByRole("button", { name: "Remove s.pdf" }));
   await userEvent.click(update);
@@ -126,13 +126,56 @@ test("choosing another syllabus PDF after keeping the old one replaces it fully"
     slug: "la", name: "LA", plan: samplePlan(), draft: null, continueLessonId: null, progress: emptyProgress(),
     unassignedSlides: [], materials: { syllabus: true, slides: [], textbook: [] },
   });
-  const update = screen.getByRole("button", { name: "Update the plan" });
   await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("a.pdf"));
-  await userEvent.click(update);
+  const button = () => screen.getByRole("button", { name: "Save and update the plan" });
+  await userEvent.click(button());
   await userEvent.click(await screen.findByRole("button", { name: "Remove a.pdf" }));
   await userEvent.upload(screen.getByLabelText("Syllabus PDF"), pdf("b.pdf"));
-  await userEvent.click(update);
+  await userEvent.click(button());
   await userEvent.click(await screen.findByRole("button", { name: "Replace b.pdf" }));
-  await userEvent.click(update);
+  await userEvent.click(button());
   expect(api.uploadFile).toHaveBeenLastCalledWith("la", "syllabus", expect.any(File), true, true);
+});
+
+const existing: CourseView = {
+  slug: "la", name: "Linear Algebra", plan: samplePlan(), draft: null, continueLessonId: null, progress: emptyProgress(),
+  unassignedSlides: [], materials: { syllabus: true, slides: ["slides/lecture1.pdf", "slides/extra.pdf"], textbook: ["textbook/lay.pdf"] },
+};
+
+test("a file is deleted only after confirming, which says where it is used", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const onChanged = vi.fn();
+  render(<AddCourse view={existing} onStarted={vi.fn()} onCreated={vi.fn()} onChanged={onChanged} />);
+  const button = screen.getByRole("button", { name: "Delete lecture1.pdf" });
+  await userEvent.click(button);
+  expect(confirm.mock.calls[0]![0]).toContain("Lesson 1");
+  expect(api.deleteMaterial).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await userEvent.click(button);
+  expect(api.deleteMaterial).toHaveBeenCalledWith("la", "slides/lecture1.pdf");
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: "Delete syllabus" }));
+  expect(api.deleteMaterial).toHaveBeenCalledWith("la", "syllabus");
+});
+
+test("a file that couldn't be deleted is explained", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(api.deleteMaterial).mockRejectedValue(new Error("Claude is still replying."));
+  render(<AddCourse view={existing} onStarted={vi.fn()} onCreated={vi.fn()} onChanged={vi.fn()} />);
+  await userEvent.click(screen.getByRole("button", { name: "Delete lay.pdf" }));
+  expect(await screen.findByText("Claude is still replying.")).toBeInTheDocument();
+});
+
+test("a course whose syllabus was deleted needs a new one before its plan is updated", async () => {
+  show({ ...existing, materials: { ...existing.materials, syllabus: false } });
+  await userEvent.upload(screen.getByLabelText("Slides"), pdf("new.pdf"));
+  expect(screen.getByRole("button", { name: "Save and update the plan" })).toBeDisabled();
+  await userEvent.type(screen.getByLabelText("Or paste the syllabus"), "Week 1");
+  expect(screen.getByRole("button", { name: "Save and update the plan" })).toBeEnabled();
+});
+
+test("each file says which lesson uses it", () => {
+  show(existing);
+  expect(screen.getByText("lecture1.pdf").closest("li")).toHaveTextContent("Lesson 1");
+  expect(screen.getByText("extra.pdf").closest("li")).toHaveTextContent("Not in a lesson");
 });

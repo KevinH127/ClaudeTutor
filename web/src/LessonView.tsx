@@ -9,6 +9,7 @@ import { LessonProgress } from "./LessonProgress.tsx";
 import { LookBack } from "./LookBack.tsx";
 import { Controls } from "./Controls.tsx";
 import { PdfViewer } from "./PdfViewer.tsx";
+import { SideChat } from "./SideChat.tsx";
 
 type Props = {
   view: CourseView;
@@ -40,6 +41,8 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
   const [loaded, setLoaded] = useState(false);
   const [reloads, setReloads] = useState(0);
   const [slidesOpen, toggleSlides] = useOpen("slides");
+  const [sideOpen, toggleSide] = useOpen("side-chat", false);
+  const [sideText, setSideText] = useState("");
   const [place, setPlace] = useState({
     file: files[0],
     page: lesson.slides.length ? 1 : (lesson.textbook[0]?.startPage ?? 1),
@@ -151,6 +154,13 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
     index: conceptStart(lesson, look.conceptId, messages, conceptQuestions(lessonId, view.progress.results, record)),
   };
 
+  // The side chat takes the place of the slides while it is open.
+  const slidesShown = place.file !== undefined && slidesOpen && !sideOpen;
+  const showSlides = () => {
+    if (sideOpen) toggleSide();
+    if (!sideOpen || !slidesOpen) toggleSlides();
+  };
+
   return (
     <>
       <main className="lesson">
@@ -158,7 +168,12 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           <h2>
             Lesson {lessonNumber}: {lesson.title}
           </h2>
-          {place.file && <button onClick={toggleSlides}>{slidesOpen ? "Hide slides" : "Show slides"}</button>}
+          <div>
+            <button aria-pressed={sideOpen} onClick={toggleSide}>
+              Side chat
+            </button>
+            {place.file && <button onClick={showSlides}>{slidesShown ? "Hide slides" : "Show slides"}</button>}
+          </div>
         </div>
         <LessonProgress lesson={lesson} progress={view.progress} />
         <Chat
@@ -201,8 +216,18 @@ export function LessonView({ view, lessonId, onProgress, onOpenLesson, onRefresh
           photoUrl={photo}
         />
       </main>
-      {place.file && slidesOpen && <Divider />}
-      {place.file && slidesOpen && (
+      {(slidesShown || sideOpen) && <Divider />}
+      {sideOpen && (
+        <SideChat
+          slug={view.slug}
+          lessonId={lessonId}
+          text={sideText}
+          onText={setSideText}
+          onClose={toggleSide}
+          onReplied={onReplied}
+        />
+      )}
+      {place.file && slidesShown && (
         <PdfViewer
           slug={view.slug}
           files={files}

@@ -23,7 +23,7 @@ function show(over: Partial<CourseView> = {}, draft: Plan = samplePlan(), state:
     materials: { syllabus: true, slides: ["slides/lecture1.pdf", "slides/lecture2.pdf", "slides/lecture2b.pdf"], textbook: ["textbook/lay.pdf"] },
     draft: { state, message: state === "ready" ? "" : "The message", plan: draft, rev: "r" }, ...over,
   };
-  const props = { onApproved: vi.fn(), onChanged: vi.fn(), onAddFiles: vi.fn() };
+  const props = { onApproved: vi.fn(), onChanged: vi.fn(), onAddFiles: vi.fn(), onEdited: vi.fn() };
   render(<PlanReview view={view} {...props} />);
   return props;
 }
@@ -116,4 +116,49 @@ test("closing the browser tab warns only while an edit is unsaved", async () => 
   await userEvent.type(screen.getByRole("textbox", { name: "Title of lesson 1" }), "!");
   expect(closing()).toBe(false);
   await expect.poll(closing).toBe(true);
+});
+
+const ask = () => screen.getByRole("textbox", { name: "Ask Claude to change the plan" });
+
+test("asking Claude to change the plan saves edits first", async () => {
+  const props = show();
+  await userEvent.type(screen.getByRole("textbox", { name: "Title of lesson 1" }), "!");
+  await userEvent.type(ask(), "Merge lessons 1 and 2{Enter}");
+  expect(api.revisePlan).toHaveBeenCalledWith("la", "Merge lessons 1 and 2", "r+");
+  expect(props.onChanged).toHaveBeenCalled();
+});
+
+test("Claude's change is explained and can be undone", async () => {
+  const before = samplePlan();
+  before.lessons[0]!.title = "Before";
+  show({ draft: { state: "ready", message: "", plan: samplePlan(), rev: "r", note: "Renamed lesson 1.", undo: before } });
+  expect(screen.getByText("Renamed lesson 1.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Undo this change" }));
+  expect(screen.getByDisplayValue("Before")).toBeInTheDocument();
+  expect(screen.queryByText("Renamed lesson 1.")).toBeNull();
+  await expect.poll(() => vi.mocked(api.saveDraft).mock.lastCall?.[1].lessons[0]!.title).toBe("Before");
+});
+
+test("a request that failed is still in the box", () => {
+  show({ draft: { state: "ready", message: "The plan wasn't changed.", plan: samplePlan(), rev: "r", request: "Merge them" } });
+  expect(ask()).toHaveValue("Merge them");
+});
+
+test("opening an approved plan to edit starts a draft only once something changes", async () => {
+  vi.mocked(api.editPlan).mockResolvedValue("new");
+  const props = show({ plan: samplePlan(), draft: null });
+  expect(screen.getByRole("button", { name: "Approve plan" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(props.onApproved).toHaveBeenCalled();
+  expect(api.editPlan).not.toHaveBeenCalled();
+  expect(api.discardDraft).not.toHaveBeenCalled();
+  await userEvent.type(ask(), "Merge{Enter}");
+  expect(api.revisePlan).toHaveBeenCalledWith("la", "Merge", "new");
+  cleanup();
+  const again = show({ plan: samplePlan(), draft: null });
+  await userEvent.type(screen.getByRole("textbox", { name: "Title of lesson 1" }), "!");
+  await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  expect(vi.mocked(api.saveDraft).mock.lastCall![2]).toBe("new");
+  expect(again.onEdited).toHaveBeenCalled();
+  expect(api.approveDraft).toHaveBeenCalledWith("la", "new+");
 });

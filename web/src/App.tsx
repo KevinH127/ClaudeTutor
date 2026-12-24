@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { continueLessonId } from "../../shared/lesson.ts";
 import type { CourseSummary, CourseView, Progress, Status } from "../../shared/types.ts";
-import { getCourse, getCourses, getStatus } from "./api.ts";
+import { deleteCourse, getCourse, getCourses, getStatus } from "./api.ts";
 import { AddCourse } from "./AddCourse.tsx";
 import { LessonView } from "./LessonView.tsx";
 import { PlanReview } from "./PlanReview.tsx";
@@ -17,6 +17,8 @@ export function App() {
   const [screen, setScreen] = useState<"lesson" | "add" | "review">("lesson");
   /** The concept last picked in the sidebar. `n` tells two clicks on the same one apart. */
   const [look, setLook] = useState<{ conceptId: string; n: number } | null>(null);
+  /** The course whose approved plan has been edited since it was loaded. */
+  const [edited, setEdited] = useState<string | null>(null);
   const [replies, setReplies] = useState(0);
   const [listOpen, toggleList] = useOpen("course-list");
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +30,11 @@ export function App() {
   }, []);
 
   // Opening a review again would drop edits that are still being saved.
-  const reviewing = screen === "review" && view?.draft?.state === "ready";
+  const reviewing = screen === "review" && view !== null && (!view.draft || view.draft.state === "ready");
   const openCourse = (slug: string) => {
     setLook(null);
     setError(null);
+    setEdited(null);
     getCourse(slug).then((v) => {
       setView(v);
       setLessonId(v.continueLessonId ?? v.plan?.lessons[0]?.id ?? null);
@@ -70,8 +73,25 @@ export function App() {
     getCourses().then(setCourses, report);
     getCourse(s).then((v) => {
       setView(v);
+      setEdited(null);
       setScreen("review");
     }, report);
+  };
+  const removeCourse = async (c: CourseSummary) => {
+    if (!window.confirm(`Delete ${c.name}? Its files, plan, progress and lesson chats will be moved to the Trash.`)) return;
+    setError(null);
+    try {
+      await deleteCourse(c.slug);
+      if (c.slug === slug) {
+        setView(null);
+        setLessonId(null);
+        setLook(null);
+        setScreen("lesson");
+      }
+      setCourses(await getCourses());
+    } catch (e) {
+      report(e);
+    }
   };
   // Refreshed first, so the review opens with the edits saved last time.
   const reopenReview = () => view && !reviewing && openReview(view.slug);
@@ -83,17 +103,19 @@ export function App() {
         key={view?.slug ?? "new"}
         view={view}
         onStarted={openReview}
+        onChanged={refresh}
         onCreated={() => getCourses().then(setCourses, report)}
       />
     );
-  else if (screen === "review" && view?.draft)
+  else if (screen === "review" && view && (view.draft || view.plan))
     main = (
       <PlanReview
-        key={`${view.slug}/${view.draft.state}/${view.draft.state === "ready" ? view.draft.rev : ""}`}
+        key={`${view.slug}/${view.draft?.state}/${view.draft?.state === "ready" ? view.draft.rev : ""}`}
         view={view}
         onApproved={() => openCourse(view.slug)}
         onChanged={refresh}
         onAddFiles={() => setScreen("add")}
+        onEdited={() => setEdited(view.slug)}
       />
     );
   else if (view?.plan && lessonId)
@@ -132,8 +154,10 @@ export function App() {
             setLessonId(null);
             setScreen("add");
           }}
-          onAddMaterials={() => setScreen("add")}
+          onMaterials={() => setScreen("add")}
+          onDeleteCourse={removeCourse}
           onReview={reopenReview}
+          edited={edited !== null && edited === view?.slug}
           footer={<UsageBars checks={replies} />}
         />
       )}

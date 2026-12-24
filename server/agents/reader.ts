@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
-import type { Draft, Plan, PlanInput } from "../../shared/types.ts";
+import type { Draft, Plan } from "../../shared/types.ts";
 import { coursePages } from "../course/pdf.ts";
 import { assignIds, planInputSchema, planProblems } from "../course/plan.ts";
 import { writeFileSafely, type CourseStore } from "../course/store.ts";
@@ -16,6 +16,9 @@ const outlineSchema = z.object({
 });
 type Outline = z.infer<typeof outlineSchema>;
 const planSchema = planInputSchema.omit({ name: true });
+const changeSchema = planSchema.extend({
+  summary: z.string().describe("One or two sentences telling the student what you changed, or why you changed nothing"),
+});
 const jsonSchema = (s: z.ZodType) => z.toJSONSchema(s, { target: "draft-7" }) as Record<string, unknown>;
 
 const AT_ONCE = 3;
@@ -34,9 +37,16 @@ export class Reader {
   ) {
     for (const { slug, error } of store.list()) {
       const draft = error ? null : store.readDraft(slug);
-      if (draft?.state === "reading")
+      if (draft?.state !== "reading") continue;
+      if (draft.request)
+        store.writeDraft(slug, { ...draft, state: "ready", message: "Changing the plan was interrupted. Try again." });
+      else
         store.writeDraft(slug, { ...draft, state: "failed", message: "Reading was interrupted. Try again." });
     }
+  }
+
+  isRunning(slug: string): boolean {
+    return this.running.has(slug);
   }
 
   async buildDraft(slug: string): Promise<void> {
@@ -69,6 +79,27 @@ export class Reader {
     }
   }
 
+  /** Changes the plan being reviewed the way the student asked. If that fails, the plan stays as it was. */
+  async revisePlan(slug: string, request: string): Promise<void> {
+    if (this.running.has(slug)) throw new BusyError("Claude is already working on this plan.");
+    const { store } = this;
+    const { plan: old } = store.readDraft(slug)!;
+    this.running.add(slug);
+    try {
+      store.writeDraft(slug, { state: "reading", message: "Changing the plan", plan: old, request });
+      const prompt = await this.describe(slug, "Change the course plan the way the student asks.", old, this.savedOutlines(slug));
+      const { plan, answer } = await this.askForPlan(slug, `${prompt}\n\nThe student asks:\n${request}`, old, changeSchema);
+      const changed = JSON.stringify(plan) !== JSON.stringify(old);
+      store.writeDraft(slug, { state: "ready", message: "", plan, note: String(answer.summary), ...(changed ? { undo: old } : {}) });
+    } catch (e) {
+      if (!(e instanceof ReadError)) console.error(e);
+      const message = e instanceof ReadError ? e.message : failMessage("other", (e as Error).message);
+      store.writeDraft(slug, { state: "ready", message: `The plan wasn't changed. ${message}`, plan: old, request });
+    } finally {
+      this.running.delete(slug);
+    }
+  }
+
   private run(slug: string, prompt: string, schema: z.ZodType, resume?: string): Promise<AgentOutcome> {
     return this.runner.run(
       {
@@ -83,22 +114,31 @@ export class Reader {
     );
   }
 
+  private outlinePath(slug: string, file: string): string {
+    const hash = createHash("sha256").update(readFileSync(this.store.materialPath(slug, file))).digest("hex");
+    return join(this.store.dir(slug), "outlines", `${hash}.json`);
+  }
+
+  /** Outlines made earlier. Files without one are left out. */
+  private savedOutlines(slug: string): Record<string, Outline> {
+    const outlines: Record<string, Outline> = {};
+    for (const file of this.store.materials(slug).slides) {
+      const saved = this.outlinePath(slug, file);
+      if (existsSync(saved)) outlines[file] = outlineSchema.parse(JSON.parse(readFileSync(saved, "utf8")));
+    }
+    return outlines;
+  }
+
   /** Outlines each slide PDF. Outlines are saved by file contents, so unchanged files are never read twice. */
   private async outlineAll(slug: string, report: (message: string) => void) {
-    const dir = join(this.store.dir(slug), "outlines");
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(this.store.dir(slug), "outlines"), { recursive: true });
     const { slides } = this.store.materials(slug);
     const pages = await coursePages(this.store, slug);
-    const outlines: Record<string, Outline> = {};
+    const outlines = this.savedOutlines(slug);
     const unread: string[] = [];
     const queue: { file: string; saved: string }[] = [];
 
-    for (const file of slides) {
-      const hash = createHash("sha256").update(readFileSync(this.store.materialPath(slug, file))).digest("hex");
-      const saved = join(dir, `${hash}.json`);
-      if (existsSync(saved)) outlines[file] = outlineSchema.parse(JSON.parse(readFileSync(saved, "utf8")));
-      else queue.push({ file, saved });
-    }
+    for (const file of slides) if (!outlines[file]) queue.push({ file, saved: this.outlinePath(slug, file) });
 
     const total = queue.length;
     let done = 0;
@@ -134,15 +174,23 @@ export class Reader {
   }
 
   private async combine(slug: string, base: Plan | null, outlines: Record<string, Outline>): Promise<Plan> {
+    const prompt = await this.describe(slug, "Build the course plan.", base, outlines);
+    return (await this.askForPlan(slug, prompt, base, planSchema)).plan;
+  }
+
+  /** The task, with everything known about the course. */
+  private async describe(slug: string, task: string, base: Plan | null, outlines: Record<string, Outline>) {
     const { store } = this;
     const pages = await coursePages(store, slug);
-    const { textbook } = store.materials(slug);
+    const { slides, textbook } = store.materials(slug);
+    const unread = slides.filter((f) => !outlines[f]);
     const syllabus = store.syllabus(slug);
-    const prompt = [
-      "Build the course plan.",
+    return [
+      task,
       syllabus.text !== null && `The syllabus:\n<syllabus>\n${syllabus.text}\n</syllabus>`,
       syllabus.pdf && `Read the syllabus in materials/${syllabus.pdf}.`,
       `Outlines of the slide PDFs:\n${JSON.stringify(outlines)}`,
+      unread.length > 0 && `Slide PDFs without an outline: ${unread.map((f) => JSON.stringify(f)).join(", ")}. They are in materials/.`,
       textbook.length
         ? `Textbooks: ${textbook.map((t) => `materials/${t} (${pages[t] ?? "unknown"} pages; call it ${t} in the plan)`).join(", ")}.`
         : "No textbook is uploaded, so leave every lesson's textbook list empty.",
@@ -150,19 +198,25 @@ export class Reader {
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
 
+  /** Asks for a whole plan, and once more if it has problems. */
+  private async askForPlan(slug: string, prompt: string, base: Plan | null, schema: typeof planSchema) {
+    const { store } = this;
+    const pages = await coursePages(store, slug);
     let resume: string | undefined;
     let request = prompt;
     let problems: string[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
-      const outcome = await this.run(slug, request, planSchema, resume);
+      const outcome = await this.run(slug, request, schema, resume);
       if (!outcome.ok) throw new ReadError(failMessage(outcome.reason, outcome.message));
-      const parsed = planSchema.safeParse(outcome.structured);
+      const parsed = schema.safeParse(outcome.structured);
       if (parsed.success) {
-        const input = { ...parsed.data, name: base?.name ?? "" } as PlanInput;
+        const answer = parsed.data as Record<string, unknown>;
+        const input = planInputSchema.parse({ ...answer, name: base?.name ?? "" });
         const plan = assignIds(input, [base, store.readPlan(slug)], store.readProgress(slug));
         problems = planProblems(plan, pages);
-        if (!problems.length) return plan;
+        if (!problems.length) return { plan, answer };
       } else problems = [z.prettifyError(parsed.error)];
       resume = outcome.sessionId;
       request = `That plan has problems. Fix them and give the whole plan again:\n- ${problems.join("\n- ")}`;

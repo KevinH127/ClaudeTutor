@@ -8,6 +8,8 @@ const schema = z.object({
   port: z.number().int().min(1).max(65535),
   reader: agent,
   teacher: agent,
+  /** Answers the side chat. */
+  side: agent.default({ model: "claude-sonnet-5-6", effort: "medium" }),
 });
 
 export type Effort = z.infer<typeof effort>;

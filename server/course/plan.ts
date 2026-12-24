@@ -76,6 +76,18 @@ export function planProblems(plan: Plan, files: Record<string, number>): string[
   return problems;
 }
 
+/** The plan without a file. Its lessons and concepts stay. */
+export function withoutFile(plan: Plan, file: string): Plan {
+  return {
+    ...plan,
+    lessons: plan.lessons.map((l) => ({
+      ...l,
+      slides: l.slides.filter((f) => f !== file),
+      textbook: l.textbook.filter((t) => t.file !== file),
+    })),
+  };
+}
+
 export function unassignedSlides(plan: Plan, slideFiles: string[]): string[] {
   const used = new Set(plan.lessons.flatMap((l) => l.slides));
   return slideFiles.filter((f) => !used.has(f));

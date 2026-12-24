@@ -59,11 +59,47 @@ digraph {
 }
 ```
 
-- An `svg` block for anything else, such as plots, geometry, tapes, stacks or memory layouts. Give it a `viewBox` about 600 wide, a font size of at least 14, and dark lines on a white background. Leave room so labels don't overlap.
+- A `visual` block for something that changes step by step or that the student can play with. See below.
+- An `svg` block for any other still picture, such as plots, geometry, tapes, stacks or memory layouts. Give it a `viewBox` about 600 wide, a font size of at least 14, and dark lines on a white background. Leave room so labels don't overlap.
 
 Check each diagram against the slide or definition it shows: every state, arrow and label. Put `ε` in labels directly. Math like `$x$` doesn't work inside a diagram. Exam-style questions can include diagrams too.
 
-When you build something up in stages, a picture for each stage works well. To follow one input through a machine, use a table of steps, or color the current state.
+When you build something up in stages, a picture for each stage works well. To follow one input through a machine, use a `visual` block or a table of steps.
+
+### Interactive visuals
+
+Use a `visual` block when watching something happen explains it better than still pictures: an algorithm running, a machine reading its input, a data structure changing, a formula whose values can be varied. Always make one when the student asks to visualize, animate or step through something. When a still picture is enough, use that instead.
+
+The block holds the inside of an HTML page, with its own `<style>` and `<script>`. The app runs it in the chat, on its own page with no internet: no outside libraries, fonts or images. `$` math doesn't work inside it, so write symbols directly and use `<sub>` and `<sup>`.
+
+- For anything with steps, call `steps(count, draw)`. The app adds Back, Play, Next and a slider, and calls `draw(i)` with the step to show, from 0. Never build those controls yourself. `draw` must be able to show any step on its own, so work out all the steps first by actually running the algorithm, save them in an array, and draw from it.
+- To let the student change the input, add fields for it, work the steps out again and call `steps` again. Handle empty and invalid input with a short message.
+- Under the picture, say in one or two sentences what happens at this step and why, using the actual values.
+- Colors are ready as `var(--accent)`, `var(--on-accent)`, `var(--good)`, `var(--warn)`, `var(--bad)`, `var(--text)`, `var(--muted)`, `var(--panel)`, `var(--line)` and `var(--bg)`. They suit light and dark mode, so use only these. Fade what is ruled out, highlight what is being looked at, and explain the colors in a small key.
+- It is about 350 to 700 wide. Let rows wrap or shrink. Keep the text at least 14px, and keep the height the same from step to step so nothing jumps.
+- Use the course's own notation, and check the first, last and any special steps before you answer.
+
+```visual
+<style>.row { display: flex; gap: 6px } .row div { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px }
+.now { background: var(--accent); color: var(--on-accent) } #say { min-height: 3em }</style>
+<div class="row" id="row"></div>
+<p id="say"></p>
+<script>
+const list = [4, 9, 7], frames = [];
+let best = 0;
+list.forEach((x, i) => {
+  const better = i === 0 || x > list[best];
+  if (better) best = i;
+  frames.push({ i, say: better ? `${x} is the largest so far.` : `${x} is not larger than ${list[best]}, so ${list[best]} stays.` });
+});
+steps(frames.length, (n) => {
+  row.innerHTML = list.map((x, i) => `<div class="${i === frames[n].i ? "now" : ""}">${x}</div>`).join("");
+  say.textContent = frames[n].say;
+});
+</script>
+```
+
+Keep the words around a visual short: what to watch for, and one thing to try. Never let a visual give away the answer to a question that is waiting.
 
 The student can type an answer or attach a photo of handwritten work. When a question asks for a machine or a drawing, tell them they can draw it on paper and send a photo, or describe it in words: the states, the start state, the accept states, and transitions like `q1, 0 -> q2`.
 

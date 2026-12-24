@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -9,9 +10,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ChatMessage, Draft, Materials, Plan, Progress } from "../../shared/types.ts";
 import { CourseFileError, parsePlan, parseProgress, renderPlan, renderProgress } from "./markdown.ts";
+import { withoutFile } from "./plan.ts";
 
 export class NotFoundError extends Error {}
 
@@ -21,9 +23,22 @@ export function writeFileSafely(path: string, text: string): void {
   renameSync(`${path}.tmp`, path);
 }
 
+/** Uses the Mac's own Trash, so anything deleted by mistake can be put back. */
+function moveToTrash(path: string): void {
+  try {
+    execFileSync("/usr/bin/trash", ["-s", resolve(path)], { stdio: "pipe" });
+  } catch (e) {
+    console.error(e);
+    throw new Error("It couldn't be moved to the Trash, so it wasn't deleted.");
+  }
+}
+
 /** Reads and writes course folders. Every method is synchronous, so updates can't interleave. */
 export class CourseStore {
-  constructor(private root: string) {}
+  constructor(
+    private root: string,
+    private trash: (path: string) => void = moveToTrash,
+  ) {}
 
   list(): { slug: string; name: string; error: string | null }[] {
     if (!existsSync(this.root)) return [];
@@ -63,6 +78,11 @@ export class CourseStore {
     return slug;
   }
 
+  /** Moves the whole course to the Trash, including its progress and chats. */
+  delete(slug: string): void {
+    this.trash(this.dir(slug));
+  }
+
   dir(slug: string): string {
     const path = join(this.root, slug);
     if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(path)) throw new NotFoundError(`There is no course called ${slug}.`);
@@ -82,6 +102,26 @@ export class CourseStore {
 
   materialPath(slug: string, file: string): string {
     return join(this.dir(slug), "materials", file);
+  }
+
+  /** Moves a file, or "syllabus", to the Trash and takes it out of the plan. Lessons and progress stay. */
+  deleteMaterial(slug: string, file: string): void {
+    const { slides, textbook } = this.materials(slug);
+    const files =
+      file === "syllabus"
+        ? ["syllabus.pdf", "syllabus.md"].filter((f) => existsSync(this.materialPath(slug, f)))
+        : [...slides, ...textbook].filter((f) => f === file);
+    if (!files.length) throw new NotFoundError("That file isn't in this course.");
+    // Read first, so a course file broken by hand stops this before anything is moved.
+    const plan = this.readPlan(slug);
+    const draft = this.readDraft(slug);
+    for (const f of files) this.trash(this.materialPath(slug, f));
+    if (file === "syllabus") return;
+    if (plan) this.writePlan(slug, withoutFile(plan, file));
+    if (draft) {
+      const undo = draft.undo && withoutFile(draft.undo, file);
+      this.writeDraft(slug, { ...draft, plan: withoutFile(draft.plan, file), ...(undo ? { undo } : {}) });
+    }
   }
 
   /** The syllabus can be pasted text, a PDF, or both. */
@@ -138,8 +178,9 @@ export class CourseStore {
     else rmSync(path, { force: true });
   }
 
-  readChat(slug: string, lessonId: string): ChatMessage[] {
-    const path = this.sessionPath(slug, lessonId, "jsonl");
+  /** `chat` is "jsonl" for the lesson itself, or "side.jsonl" for its side chat. */
+  readChat(slug: string, lessonId: string, chat: "jsonl" | "side.jsonl" = "jsonl"): ChatMessage[] {
+    const path = this.sessionPath(slug, lessonId, chat);
     if (!existsSync(path)) return [];
     return readFileSync(path, "utf8")
       .split("\n")
@@ -149,6 +190,15 @@ export class CourseStore {
 
   appendChat(slug: string, lessonId: string, m: ChatMessage): void {
     appendFileSync(this.sessionPath(slug, lessonId, "jsonl"), JSON.stringify(m) + "\n");
+  }
+
+  /** Saves a question asked in the side chat with its answer. */
+  appendSideChat(slug: string, lessonId: string, messages: ChatMessage[]): void {
+    appendFileSync(this.sessionPath(slug, lessonId, "side.jsonl"), messages.map((m) => JSON.stringify(m) + "\n").join(""));
+  }
+
+  clearSideChat(slug: string, lessonId: string): void {
+    rmSync(this.sessionPath(slug, lessonId, "side.jsonl"), { force: true });
   }
 
   photoPath(slug: string, lessonId: string, name: string): string {

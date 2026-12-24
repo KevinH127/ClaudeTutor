@@ -53,7 +53,18 @@ export type Progress = {
 };
 
 /** `rev` changes with every save, so an out-of-date page can't overwrite newer edits. */
-export type Draft = { state: "empty" | "reading" | "ready" | "failed"; message: string; plan: Plan; rev: string };
+export type Draft = {
+  state: "empty" | "reading" | "ready" | "failed";
+  message: string;
+  plan: Plan;
+  rev: string;
+  /** A change the student asked Claude to make, until it has been made. */
+  request?: string;
+  /** What Claude says about the last change it made. */
+  note?: string;
+  /** The plan before that change. */
+  undo?: Plan;
+};
 /** `images` are photo names, served by the lesson's photos route. */
 export type Review = Extract<Step, { conceptId: string }>;
 export type ChatMessage = {

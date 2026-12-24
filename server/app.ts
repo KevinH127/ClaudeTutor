@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import express, { type ErrorRequestHandler, type NextFunction, type RequestHandler, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { continueLessonId } from "../shared/lesson.ts";
@@ -14,6 +14,7 @@ import { assignIds, planInputSchema, planProblems, unassignedSlides } from "./co
 import { NotFoundError, type CourseStore } from "./course/store.ts";
 import { reconcile } from "./lesson/machine.ts";
 import { BusyError, LessonService } from "./lesson/service.ts";
+import { SideChat } from "./lesson/side.ts";
 import { savePhoto } from "./lesson/photos.ts";
 import type { Settings } from "./settings.ts";
 
@@ -60,6 +61,7 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
   const app = express();
   const lessons = new LessonService(store, runner, settings);
   const reader = new Reader(store, runner, settings);
+  const side = new SideChat(store, runner, settings);
   app.use(localOnly);
   app.use(express.json({ limit: "2mb" }));
 
@@ -116,12 +118,11 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
     res.json({});
   });
 
-  app.post("/api/courses/:slug/draft", (req, res, next) => {
-    const { slug } = req.params;
-    if (!store.materials(slug).syllabus) throw new BadRequest("Add the syllabus first.");
+  /** Answers once the reader has started, and lets it carry on. */
+  const answerOnceStarted = (work: Promise<void>, res: Response, next: NextFunction) => {
     let answered = false;
     // Only a refusal to start arrives here. Problems while reading are saved in the draft.
-    reader.buildDraft(slug).catch((e) => {
+    work.catch((e) => {
       if (!answered) next(e);
       else console.error(e);
     });
@@ -130,6 +131,12 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
       answered = true;
       res.status(202).json({});
     });
+  };
+
+  app.post("/api/courses/:slug/draft", (req, res, next) => {
+    const { slug } = req.params;
+    if (!store.materials(slug).syllabus) throw new BadRequest("Add the syllabus first.");
+    answerOnceStarted(reader.buildDraft(slug), res, next);
   });
 
   const readyDraft = (slug: string, rev: unknown) => {
@@ -140,12 +147,31 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
     return draft;
   };
 
+  /** Starts a draft from the approved plan, unless one is already waiting. */
+  app.post("/api/courses/:slug/draft/edit", (req, res) => {
+    const { slug } = req.params;
+    if (!store.readDraft(slug)) {
+      const plan = store.readPlan(slug);
+      if (!plan) throw new BadRequest("There is no plan to edit.");
+      store.writeDraft(slug, { state: "ready", message: "", plan });
+    }
+    res.json({ rev: store.readDraft(slug)!.rev });
+  });
+
+  app.post("/api/courses/:slug/draft/revise", (req, res, next) => {
+    const { slug } = req.params;
+    const change = z.string().trim().min(1).max(10_000).safeParse(req.body?.request);
+    if (!change.success) throw new BadRequest("Say what to change first.");
+    readyDraft(slug, req.query.rev);
+    answerOnceStarted(reader.revisePlan(slug, change.data), res, next);
+  });
+
   app.put("/api/courses/:slug/draft", (req, res) => {
     const { slug } = req.params;
     const draft = readyDraft(slug, req.query.rev);
     const input = planInputSchema.safeParse(req.body);
     if (!input.success) throw new BadRequest(z.prettifyError(input.error));
-    const plan = assignIds(input.data, [draft.plan, store.readPlan(slug)], store.readProgress(slug));
+    const plan = assignIds(input.data, [draft.plan, draft.undo ?? null, store.readPlan(slug)], store.readProgress(slug));
     store.writeDraft(slug, { ...draft, plan });
     res.json({ plan, rev: store.readDraft(slug)!.rev });
   });
@@ -192,6 +218,25 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
     res.json(view);
   });
 
+  /** Claude may be using any of the course's files while it replies or reads. */
+  const refuseIfBusy = (slug: string) => {
+    if (lessons.isCourseRunning(slug) || side.isCourseRunning(slug)) throw new BusyError("Claude is still replying in this course. Try again when it's done.");
+    if (reader.isRunning(slug)) throw new BusyError("Your files are still being read. Try again when that's done.");
+  };
+
+  app.delete("/api/courses/:slug", (req, res) => {
+    refuseIfBusy(req.params.slug);
+    store.delete(req.params.slug);
+    res.json({});
+  });
+
+  app.delete("/api/courses/:slug/materials/*path", (req, res) => {
+    const slug = req.params.slug as string;
+    refuseIfBusy(slug);
+    store.deleteMaterial(slug, (req.params.path as unknown as string[]).join("/"));
+    res.json({});
+  });
+
   app.get("/api/courses/:slug/materials/*path", (req, res, next) => {
     const path = (req.params.path as unknown as string[]).join("/");
     if (!path.toLowerCase().endsWith(".pdf")) throw new NotFoundError("Only PDFs can be opened.");
@@ -234,23 +279,22 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
       res.status(400).json({ error: "Type a message first." });
       return;
     }
-    // If the page is closed, writes are dropped but the turn still finishes and is saved.
-    const open = () => {
-      if (res.headersSent) return;
-      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-      res.flushHeaders();
-    };
-    const emit = (e: TurnEvent) => {
-      if (res.destroyed) return;
-      open();
-      res.write(`data: ${JSON.stringify(e)}\n\n`);
-    };
-    const turn = lessons.turn(req.params.slug, req.params.id, input.data, emit);
-    // A turn that is refused fails at once. Otherwise tell the page its message arrived.
-    await Promise.race([turn, new Promise((r) => setImmediate(r))]);
-    if (!res.destroyed) open();
-    await turn;
-    res.end();
+    await stream(res, (emit) => lessons.turn(req.params.slug, req.params.id, input.data, emit));
+  });
+
+  app.get("/api/courses/:slug/lessons/:id/side", (req, res) => {
+    res.json(side.view(req.params.slug, req.params.id));
+  });
+
+  app.post("/api/courses/:slug/lessons/:id/side", async (req, res) => {
+    const text = z.string().trim().min(1).safeParse(req.body?.text);
+    if (!text.success) throw new BadRequest("Type a question first.");
+    await stream(res, (emit) => side.ask(req.params.slug, req.params.id, text.data, emit));
+  });
+
+  app.delete("/api/courses/:slug/lessons/:id/side", (req, res) => {
+    side.clear(req.params.slug, req.params.id);
+    res.json({});
   });
 
   if (existsSync("dist")) app.use(express.static("dist"));
@@ -264,6 +308,25 @@ export function createApp({ store, runner, settings, status, usage }: AppDeps): 
   };
   app.use(onError);
   return app;
+}
+
+/** Passes on events as they happen. If the page is closed they are dropped, but the work still finishes and is saved. */
+async function stream(res: Response, start: (emit: (e: TurnEvent) => void) => Promise<void>): Promise<void> {
+  const open = () => {
+    if (res.headersSent) return;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    res.flushHeaders();
+  };
+  const work = start((e) => {
+    if (res.destroyed) return;
+    open();
+    res.write(`data: ${JSON.stringify(e)}\n\n`);
+  });
+  // Work that is refused fails at once. Otherwise tell the page its message arrived.
+  await Promise.race([work, new Promise((r) => setImmediate(r))]);
+  if (!res.destroyed) open();
+  await work;
+  res.end();
 }
 
 /** Refuses requests made by other websites open in the browser. */

@@ -142,3 +142,50 @@ test("a broken course file doesn't stop later attempts", async () => {
   await reader.buildDraft(slug);
   expect(draft().state).toBe("ready");
 });
+
+const ready = async () => {
+  runner.replies = [outline, outline, plan(lesson("a.pdf"), lesson("b.pdf"))];
+  await reader.buildDraft(slug);
+  runner.requests = [];
+};
+const revised = (summary: string, ...lessons: PlanInput["lessons"]): Reply => ({
+  structured: { ...(plan(...lessons).structured as object), summary },
+});
+
+test("the student can ask for a change to the plan, and undo it", async () => {
+  await ready();
+  const before = draft().plan;
+  runner.replies = [revised("Swapped the lessons.", lesson("b.pdf", "l2"), lesson("a.pdf", "l1"))];
+  await reader.revisePlan(slug, "Put b before a");
+  expect(runner.requests).toHaveLength(1);
+  const { prompt, model } = runner.requests[0]!;
+  expect(model).toBe(settings.reader.model);
+  for (const part of ["Put b before a", '"id":"l1"', "Week 1: notation", '"slides/a.pdf"']) expect(prompt).toContain(part);
+  expect(draft()).toMatchObject({ state: "ready", message: "", note: "Swapped the lessons.", undo: before });
+  expect(draft().plan.lessons.map((l) => l.id)).toEqual(["l2", "l1"]);
+  expect(draft().plan.name).toBe("Theory");
+});
+
+test("a change that fails keeps the plan and the request", async () => {
+  await ready();
+  const before = draft().plan;
+  runner.replies = [{ fail: { ok: false, reason: "limit", message: "x" } }];
+  await reader.revisePlan(slug, "Put b before a");
+  expect(draft()).toMatchObject({ state: "ready", plan: before, request: "Put b before a", message: expect.stringContaining("usage limit") });
+});
+
+test("a change cut off by closing the app goes back to the plan being edited", async () => {
+  await ready();
+  store.writeDraft(slug, { ...draft(), state: "reading", request: "Put b before a" });
+  new Reader(store, runner, settings);
+  expect(draft()).toMatchObject({ state: "ready", request: "Put b before a", message: expect.stringContaining("interrupted") });
+});
+
+test("an answer that changes nothing has nothing to undo", async () => {
+  await ready();
+  const same = draft().plan;
+  runner.replies = [{ structured: { ...same, summary: "Which lesson do you mean?" } }];
+  await reader.revisePlan(slug, "Split it");
+  expect(draft().note).toBe("Which lesson do you mean?");
+  expect(draft().undo).toBeUndefined();
+});

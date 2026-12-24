@@ -1,29 +1,41 @@
 import { useEffect, useRef, useState } from "react";
-import type { CourseView, PlanInput } from "../../shared/types.ts";
-import { approveDraft, discardDraft, saveDraft, startDraft } from "./api.ts";
+import type { CourseView, Draft, PlanInput } from "../../shared/types.ts";
+import { approveDraft, discardDraft, editPlan, revisePlan, saveDraft, startDraft } from "./api.ts";
 import * as edit from "./planEdits.ts";
 
 type Props = {
+  /** Without a draft, this edits the approved plan. The draft is made at the first change. */
   view: CourseView;
   onApproved: () => void;
   onChanged: () => void;
   onAddFiles: () => void;
+  /** Called when changes to an approved plan have been saved. */
+  onEdited?: () => void;
 };
 
 const fileName = (path: string) => path.split("/").pop()!;
 
-export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
+export function PlanReview({ view, onApproved, onChanged, onAddFiles, onEdited }: Props) {
   const { slug, plan: current } = view;
-  const draft = view.draft!;
+  const draft: Draft = view.draft ?? { state: "ready", message: "", plan: current!, rev: "" };
   const [plan, setPlan] = useState<PlanInput>(draft.plan);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [request, setRequest] = useState(draft.request ?? "");
+  const [undone, setUndone] = useState(false);
 
   // Edits are saved shortly after typing stops, one save at a time.
   const unsaved = useRef<PlanInput | null>(null);
   const rev = useRef(draft.rev);
+  const started = useRef(view.draft !== null);
   const inFlight = useRef(false);
   const saving = useRef<Promise<void>>(Promise.resolve());
+  const start = useRef(async () => {
+    if (started.current) return;
+    rev.current = await editPlan(slug);
+    started.current = true;
+    onEdited?.();
+  }).current;
   const save = useRef(() => {
     saving.current = saving.current
       .catch(() => {})
@@ -33,6 +45,7 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
         unsaved.current = null;
         inFlight.current = true;
         try {
+          await start();
           rev.current = await saveDraft(slug, next, rev.current);
         } catch (e) {
           unsaved.current ??= next;
@@ -72,10 +85,21 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
     }
     setBusy(false);
   };
+  const untouched = view.draft === null && plan === draft.plan;
   const discard = () => {
+    if (untouched && !started.current) return onApproved();
     if (!window.confirm("Discard this new plan and keep the one you have?")) return;
     unsaved.current = null;
     void act(() => discardDraft(slug), onApproved);
+  };
+
+  const ask = () => {
+    if (!request.trim() || busy) return;
+    void act(async () => {
+      await save();
+      await start();
+      await revisePlan(slug, request.trim(), rev.current);
+    }, onChanged);
   };
 
   if (draft.state !== "ready")
@@ -85,7 +109,7 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
         {draft.state === "reading" ? (
           <>
             <p role="status">{`${draft.message}…`}</p>
-            <p className="hint">This can take a few minutes. You can leave this page{current ? " and keep studying" : ""}.</p>
+            <p className="hint">{draft.request ? "This usually takes less than a minute." : "This can take a few minutes."} You can leave this page{current ? " and keep studying" : ""}.</p>
           </>
         ) : (
           <>
@@ -139,8 +163,52 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
 
   return (
     <div className="setup review">
-      <h2>Review the plan for {view.name}</h2>
-      <p className="hint">Check the order and the topics, and change anything. Lessons start once you approve.</p>
+      <h2>{view.draft ? `Review the plan for ${view.name}` : `Edit the plan for ${view.name}`}</h2>
+      <p className="hint">
+        {current
+          ? "Your lessons keep using the current plan until you approve the changes."
+          : "Check the order and the topics, and change anything. Lessons start once you approve."}
+      </p>
+      <section className="ask-plan">
+        <label htmlFor="ask-plan">Ask Claude to change the plan</label>
+        <div className="row">
+          <textarea
+            id="ask-plan"
+            rows={2}
+            placeholder="Such as: split lesson 2 in two, or teach proofs before finite automata"
+            value={request}
+            disabled={busy}
+            onChange={(e) => setRequest(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              ask();
+            }}
+          />
+          <button className="primary" disabled={busy || !request.trim()} onClick={ask}>
+            Ask Claude
+          </button>
+        </div>
+        <p className="hint">Or edit anything below yourself.</p>
+      </section>
+      {draft.note && !undone && (
+        <div className="note" role="status">
+          <p>
+            <strong>Claude:</strong> <span>{draft.note}</span>
+          </p>
+          {draft.undo && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                change(draft.undo!);
+                setUndone(true);
+              }}
+            >
+              Undo this change
+            </button>
+          )}
+        </div>
+      )}
       {draft.message && <p className="problem">{draft.message}</p>}
       {removed.length > 0 && <p className="problem">Removed: {removed.join(", ")}</p>}
       {unassigned.length > 0 && (
@@ -271,7 +339,7 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
         {problem && <p className="problem">{problem}</p>}
         {current && (
           <button disabled={busy} onClick={discard}>
-            Discard
+            {untouched ? "Close" : "Discard changes"}
           </button>
         )}
         <button disabled={busy} onClick={onAddFiles}>
@@ -279,7 +347,7 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles }: Props) {
         </button>
         <button
           className="primary"
-          disabled={busy || !plan.lessons.length}
+          disabled={busy || untouched || !plan.lessons.length}
           onClick={() =>
             act(async () => {
               await save();

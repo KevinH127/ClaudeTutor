@@ -35,6 +35,7 @@ beforeEach(() => {
   vi.mocked(api.getUsage).mockResolvedValue({ fiveHour: { percent: 44, resetsAt: null }, week: null });
   vi.mocked(api.getCourses).mockResolvedValue(["A", "B"].map((slug) => ({ slug, name: slug, error: null })));
   vi.mocked(api.getCourse).mockImplementation(async (slug) => courses[slug]!);
+  vi.mocked(api.getSideChat).mockResolvedValue({ messages: [], running: false });
   vi.mocked(api.getChat).mockImplementation(async (slug) => ({ messages: slug === "A" ? messages : [], running: false }));
 });
 afterEach(() => {
@@ -89,7 +90,7 @@ test("Continue follows progress made since the course was opened", async () => {
   render(<App />);
   await open("A");
   await open("I'm ready for the question");
-  await open("Continue");
+  await open("Continue lesson 2");
   expect(await screen.findByRole("heading", { name: /Lesson 2/ })).toBeInTheDocument();
 });
 
@@ -98,7 +99,7 @@ test("a reply that was cut off can still be continued after reopening the page",
   render(<App />);
   await open("A");
   await screen.findByText("You got");
-  expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(2); // sidebar and lesson
+  expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
 });
 
 test("opening the review that is already open keeps edits still being typed", async () => {
@@ -266,16 +267,119 @@ test("a message left unanswered while going back isn't offered again in the less
   expect(await screen.findByRole("button", { name: "I'm ready for the question" })).toBeInTheDocument();
 });
 
-test("Continue ends rereading, and so does opening another course", async () => {
+test("clicking the lesson ends rereading, and so does opening another course", async () => {
   courses.A = course("A", secondConcept());
   render(<App />);
   await open("A");
   await open("1.1 What an eigenvector is");
-  await open("Continue");
+  await open("1. Eigenvalues");
   expect(screen.queryByText("Looking back at 1.1")).toBeNull();
   await open("1.1 What an eigenvector is");
   await open("B");
   await open("A");
   await screen.findByText("Welcome");
   expect(screen.queryByText("Looking back at 1.1")).toBeNull();
+});
+
+test("deleting the open course asks first, then closes it", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<App />);
+  await open("A");
+  await open("Delete A");
+  expect(api.deleteCourse).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  vi.mocked(api.getCourses).mockResolvedValue([{ slug: "B", name: "B", error: null }]);
+  await open("Delete A");
+  expect(api.deleteCourse).toHaveBeenCalledWith("A");
+  expect(await screen.findByText("Choose a course to start studying.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "A" })).toBeNull();
+});
+
+test("a course that couldn't be deleted stays open", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(api.deleteCourse).mockRejectedValue(new Error("Claude is still replying."));
+  render(<App />);
+  await open("A");
+  await open("Delete A");
+  expect(await screen.findByText("Claude is still replying.")).toBeInTheDocument();
+  expect(screen.getByText("Welcome")).toBeInTheDocument();
+});
+
+test("editing an approved plan, then leaving without a change, leaves nothing waiting", async () => {
+  render(<App />);
+  await open("A");
+  await open("Edit plan");
+  await screen.findByRole("textbox", { name: "Ask Claude to change the plan" });
+  await open("Continue lesson 1");
+  await screen.findByText("Welcome");
+  expect(api.editPlan).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Edit plan" })).toBeInTheDocument();
+});
+
+test("a change made to an approved plan is waiting after going back to the lesson", async () => {
+  vi.mocked(api.editPlan).mockResolvedValue("new");
+  vi.mocked(api.saveDraft).mockResolvedValue("new2");
+  render(<App />);
+  await open("A");
+  await open("Edit plan");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Title of lesson 1" }), "!");
+  await open("Continue lesson 1");
+  expect(await screen.findByRole("button", { name: "Review new plan" })).toBeInTheDocument();
+});
+
+test("the side chat answers without touching the lesson", async () => {
+  vi.mocked(api.askSide).mockImplementation(async (_s, _l, _t, onEvent) => onEvent({ type: "text", delta: "Q is the states." }));
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "half an ans");
+  await open("Side chat");
+  await userEvent.type(screen.getByRole("textbox", { name: "Side question" }), "What is Q?{Enter}");
+  expect(await screen.findByText("Q is the states.")).toBeInTheDocument();
+  expect(vi.mocked(api.askSide).mock.calls[0]!.slice(0, 3)).toEqual(["A", "l1", "What is Q?"]);
+  expect(api.sendTurn).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("half an ans");
+  await open("Close side chat");
+  expect(screen.queryByText("Q is the states.")).toBeNull();
+});
+
+test("a side question that failed goes back in the box", async () => {
+  vi.mocked(api.askSide).mockImplementation(async (_s, _l, _t, onEvent) => onEvent({ type: "error", reason: "limit", message: "Limit reached" }));
+  render(<App />);
+  await open("A");
+  await open("Side chat");
+  await userEvent.type(screen.getByRole("textbox", { name: "Side question" }), "What is Q?{Enter}");
+  expect(await screen.findByText("Limit reached")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Side question" })).toHaveValue("What is Q?");
+});
+
+test("the side chat shares its place with the slides", async () => {
+  courses.A!.plan!.lessons[0]!.slides = ["slides/lecture1.pdf"];
+  render(<App />);
+  await open("A");
+  await open("Side chat");
+  await open("Show slides");
+  expect(screen.queryByRole("textbox", { name: "Side question" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Hide slides" })).toBeInTheDocument();
+});
+
+test("a side answer still being written when the page was closed is picked up", async () => {
+  vi.mocked(api.getSideChat)
+    .mockResolvedValueOnce({ messages: [{ role: "user", text: "Q?", at: "1" }], running: true })
+    .mockResolvedValue({ messages: [{ role: "user", text: "Q?", at: "1" }, { role: "teacher", text: "States.", at: "2" }], running: false });
+  render(<App />);
+  await open("A");
+  await open("Side chat");
+  expect(await screen.findByText("Q?")).toBeInTheDocument();
+  expect(await screen.findByText("States.", {}, { timeout: 4000 })).toBeInTheDocument();
+});
+
+test("deleting another course leaves the open one alone", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<App />);
+  await open("A");
+  await screen.findByText("Welcome");
+  await open("Delete B");
+  expect(api.deleteCourse).toHaveBeenCalledWith("B");
+  expect(screen.getByText("Welcome")).toBeInTheDocument();
 });

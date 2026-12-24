@@ -47,6 +47,10 @@ export async function createCourse(name: string): Promise<string> {
   return (await (await send("POST", "/api/courses", { name })).json()).slug;
 }
 
+export const deleteCourse = async (slug: string) => void (await send("DELETE", `/api/courses/${slug}`));
+/** Deletes a file, or "syllabus" for the course's syllabus. */
+export const deleteMaterial = async (slug: string, file: string) => void (await send("DELETE", materialUrl(slug, file)));
+
 /** Without `replace`, a file whose name is already in the course is left alone. */
 export async function uploadFile(
   slug: string,
@@ -70,6 +74,12 @@ const draftUrl = (slug: string) => `/api/courses/${slug}/draft`;
 export const saveSyllabus = async (slug: string, text: string, only = false) =>
   void (await send("PUT", `/api/courses/${slug}/syllabus`, { text, only }));
 export const startDraft = async (slug: string) => void (await send("POST", draftUrl(slug)));
+/** Starts a draft from the approved plan, and returns its version. */
+export const editPlan = async (slug: string): Promise<string> =>
+  (await (await send("POST", `${draftUrl(slug)}/edit`)).json()).rev;
+/** Asks Claude to change version `rev` of the draft. */
+export const revisePlan = async (slug: string, request: string, rev: string) =>
+  void (await send("POST", `${draftUrl(slug)}/revise?rev=${rev}`, { request }));
 /** Saves edits made to version `rev` of the draft, and returns the new version. */
 export const saveDraft = async (slug: string, plan: PlanInput, rev: string): Promise<string> =>
   (await (await send("PUT", `${draftUrl(slug)}?rev=${rev}`, plan)).json()).rev;
@@ -85,17 +95,12 @@ export async function uploadPhoto(slug: string, lessonId: string, photo: File): 
   return (await res.json()).name;
 }
 
-/** Sends one chat turn, passing on events as they arrive. Throws NotSentError if the app didn't accept it. */
-export async function sendTurn(
-  slug: string,
-  lessonId: string,
-  input: TurnInput,
-  onEvent: (e: TurnEvent) => void,
-): Promise<void> {
-  const res = await fetch(`/api/courses/${slug}/lessons/${lessonId}/turn`, {
+/** Sends a message and passes on events as they arrive. Throws NotSentError if the app didn't accept it. */
+async function stream(url: string, body: unknown, onEvent: (e: TurnEvent) => void): Promise<void> {
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(body),
   }).catch(() => {
     throw new NotSentError("Couldn't reach the app. Check that it is still running, then send this again.", 0);
   });
@@ -112,3 +117,14 @@ export async function sendTurn(
     for (const part of parts) onEvent(JSON.parse(part.slice("data: ".length)));
   }
 }
+
+const lessonUrl = (slug: string, lessonId: string) => `/api/courses/${slug}/lessons/${lessonId}`;
+/** Sends one turn of the lesson's chat. */
+export const sendTurn = (slug: string, lessonId: string, input: TurnInput, onEvent: (e: TurnEvent) => void) =>
+  stream(`${lessonUrl(slug, lessonId)}/turn`, input, onEvent);
+
+export const getSideChat = (slug: string, lessonId: string) => get<ChatView>(`${lessonUrl(slug, lessonId)}/side`);
+export const askSide = (slug: string, lessonId: string, text: string, onEvent: (e: TurnEvent) => void) =>
+  stream(`${lessonUrl(slug, lessonId)}/side`, { text }, onEvent);
+export const clearSideChat = async (slug: string, lessonId: string) =>
+  void (await send("DELETE", `${lessonUrl(slug, lessonId)}/side`));
