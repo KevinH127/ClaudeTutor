@@ -34,3 +34,8 @@ test("math on its own line is centered, including inside lists and over several 
   expect(container.querySelectorAll(".katex-error").length).toBe(0);
   expect(container.querySelectorAll("ol > li").length).toBe(2);
 });
+
+test("tables are shown as tables", () => {
+  const { container } = render(<Chat messages={teacher("| δ | 0 |\n|---|---|\n| $q_1$ | $q_2$ |")} streaming={null} />);
+  expect(container.querySelectorAll("table td")).toHaveLength(2);
+});

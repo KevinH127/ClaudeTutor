@@ -122,14 +122,22 @@ export class LessonService {
     emit: (e: TurnEvent) => void,
   ): Promise<AgentOutcome> {
     const { store } = this;
-    const run = (resume: string | undefined) => {
+    const instructions = readFileSync("prompts/teacher.md", "utf8");
+    // Claude keeps the instructions a chat began with, so later changes are sent as a message.
+    const changed = store.readInstructions(slug, lessonId) !== instructions;
+    const run = async (resume: string | undefined) => {
       const plan = store.readPlan(slug)!;
       const progress = store.readProgress(slug);
-      const app = `[App] ${resume ? "" : intro(plan, progress, lessonId)}${nudge}${directive(plan, progress, lessonId)}`;
-      return this.runner.run(
+      const context = resume
+        ? changed
+          ? `Teaching instructions have changed. Follow these from now on, even where your earlier replies did something else:\n\n${instructions}\n\n---\n\n`
+          : ""
+        : intro(plan, progress, lessonId);
+      const app = `[App] ${context}${nudge}${directive(plan, progress, lessonId)}`;
+      const outcome = await this.runner.run(
         {
           courseDir: store.dir(slug),
-          systemPrompt: readFileSync("prompts/teacher.md", "utf8"),
+          systemPrompt: instructions,
           prompt: userText ? `${userText}\n\n${app}` : app,
           ...this.settings.teacher,
           resume,
@@ -151,6 +159,8 @@ export class LessonService {
           store.writeProgress(slug, p);
         },
       );
+      if (outcome.ok && changed) store.writeInstructions(slug, lessonId, instructions);
+      return outcome;
     };
 
     const saved = store.readProgress(slug).lessons[lessonId]?.sessionId ?? undefined;

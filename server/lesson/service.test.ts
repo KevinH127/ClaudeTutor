@@ -186,3 +186,20 @@ test("an unexpected failure ends the turn and frees the lesson", async () => {
   await send({ action: "retry" }, { text: "Welcome" });
   expect(chat()).toEqual([["teacher", "Welcome"]]);
 });
+
+test("changed teaching instructions reach a lesson already under way, once", async () => {
+  const instructions = "Teaching instructions have changed";
+  await send({ action: "start" }, { text: "Welcome" });
+  await send({ text: "a" }, { text: "A" });
+  expect(runner.requests[1]!.prompt).not.toContain(instructions);
+
+  store.writeInstructions(slug, "l1", "older instructions");
+  await send({ text: "b" }, limit);
+  await send({ action: "retry" }, { text: "B" });
+  await send({ text: "c" }, { text: "C" });
+  const [failed, resent, after] = runner.requests.slice(2).map((r) => r.prompt);
+  expect(failed).toContain(instructions);
+  expect(resent).toContain(instructions);
+  expect(resent).toContain("You are a private tutor");
+  expect(after).not.toContain(instructions);
+});

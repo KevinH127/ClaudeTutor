@@ -1,8 +1,10 @@
-import { memo, useEffect, useRef } from "react";
-import Markdown from "react-markdown";
+import { memo, useEffect, useRef, type ReactElement } from "react";
+import Markdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { ChatMessage } from "../../shared/types.ts";
+import { Diagram } from "./Diagram.tsx";
 
 /** Puts $$...$$ that stands alone on separate lines, which is what centers it. */
 const centerMath = (text: string) =>
@@ -10,9 +12,24 @@ const centerMath = (text: string) =>
     ["", "$$", ...(math.trim() + end).split("\n"), "$$", ""].map((l) => indent + l).join("\n"),
   );
 
-const TeacherText = memo(({ text }: { text: string }) => (
+const drawings = (drafting: boolean): Components => ({
+  pre({ children, node: _node, ...props }) {
+    const { className, children: source } = (children as ReactElement<{ className?: string; children?: string }>).props;
+    const kind = /language-(dot|svg)\b/.exec(className ?? "")?.[1] as "dot" | "svg" | undefined;
+    if (!kind) return <pre {...props}>{children}</pre>;
+    return <Diagram kind={kind} source={String(source).trim()} drafting={drafting} />;
+  },
+});
+const finished = drawings(false);
+const inProgress = drawings(true);
+
+const TeacherText = memo(({ text, drafting = false }: { text: string; drafting?: boolean }) => (
   <div className="teacher">
-    <Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+    <Markdown
+      remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
+      rehypePlugins={[rehypeKatex]}
+      components={drafting ? inProgress : finished}
+    >
       {centerMath(text)}
     </Markdown>
   </div>
@@ -46,7 +63,7 @@ export function Chat({ messages, streaming }: { messages: ChatMessage[]; streami
       )}
       {streaming !== null && (
         <>
-          {streaming && <TeacherText text={streaming} />}
+          {streaming && <TeacherText text={streaming} drafting />}
           <div className="thinking" role="status">
             Claude is {streaming ? "writing" : "thinking"}…
           </div>

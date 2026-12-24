@@ -107,7 +107,7 @@ export class CourseStore {
   }
 
   readChat(slug: string, lessonId: string): ChatMessage[] {
-    const path = this.chatPath(slug, lessonId);
+    const path = this.sessionPath(slug, lessonId, "jsonl");
     if (!existsSync(path)) return [];
     return readFileSync(path, "utf8")
       .split("\n")
@@ -116,12 +116,22 @@ export class CourseStore {
   }
 
   appendChat(slug: string, lessonId: string, m: ChatMessage): void {
-    appendFileSync(this.chatPath(slug, lessonId), JSON.stringify(m) + "\n");
+    appendFileSync(this.sessionPath(slug, lessonId, "jsonl"), JSON.stringify(m) + "\n");
   }
 
-  private chatPath(slug: string, lessonId: string): string {
+  /** The teaching instructions this lesson's chat last received. */
+  readInstructions(slug: string, lessonId: string): string | null {
+    const path = this.sessionPath(slug, lessonId, "instructions.md");
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
+  writeInstructions(slug: string, lessonId: string, text: string): void {
+    writeFileSafely(this.sessionPath(slug, lessonId, "instructions.md"), text);
+  }
+
+  private sessionPath(slug: string, lessonId: string, end: string): string {
     if (!/^[a-z0-9]+$/.test(lessonId)) throw new NotFoundError("Unknown lesson.");
-    return join(this.dir(slug), "sessions", `${lessonId}.jsonl`);
+    return join(this.dir(slug), "sessions", `${lessonId}.${end}`);
   }
 
   private read(slug: string, file: string): string | null {

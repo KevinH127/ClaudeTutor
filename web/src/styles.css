@@ -50,6 +50,13 @@ header { display: flex; justify-content: space-between; padding: 10px 20px; bord
 .teacher { max-width: 70ch; margin-bottom: 20px; }
 .teacher .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 .teacher pre { overflow-x: auto; background: var(--panel); padding: 12px; border-radius: 8px; }
+.teacher table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; }
+.teacher th, .teacher td { border: 1px solid var(--line); padding: 5px 12px; }
+.teacher th { background: var(--panel); }
+.diagram { margin: 12px 0; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
+.diagram img { max-width: 100%; max-height: 420px; }
+.diagram.drafting { background: var(--panel); color: var(--muted); }
+.diagram-problem { color: var(--warn); }
 .student { width: fit-content; max-width: 80%; margin: 0 0 20px auto; padding: 8px 14px; background: var(--panel); border-radius: 12px; white-space: pre-wrap; }
 .thinking { color: var(--muted); font-size: 14px; }
 .controls { padding: 12px 20px 16px; border-top: 1px solid var(--line); }
