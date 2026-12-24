@@ -216,7 +216,10 @@ test("changes to an existing plan can be discarded, but a first draft can't", as
 
 test("starting the reader returns at once", async () => {
   store.writeSyllabus(slug, "Week 1");
-  runner.replies = [{ fail: { ok: false, reason: "limit", message: "x" } }, { fail: { ok: false, reason: "limit", message: "x" } }];
+  const fail = { ok: false as const, reason: "limit" as const, message: "x" };
+  const wait = new Promise<void>((r) => setTimeout(r, 50));
+  runner.replies = [{ fail, wait }, { fail, wait }];
   expect((await request(app).post(`/api/courses/${slug}/draft`)).status).toBe(202);
+  expect(store.readDraft(slug)!.state).toBe("reading");
   await expect.poll(() => store.readDraft(slug)?.state).toBe("failed");
 });

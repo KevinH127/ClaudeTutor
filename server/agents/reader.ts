@@ -51,6 +51,8 @@ export class Reader {
     const save = (state: Draft["state"], message: string, plan: Plan = base ?? empty) =>
       store.writeDraft(slug, { state, message, plan });
     try {
+      // Saved before anything slow, so the app shows that reading has started.
+      save("reading", "Opening your files");
       const { outlines, unread } = await this.outlineAll(slug, (m) => save("reading", m));
       save("reading", "Putting the plan together");
       const plan = await this.combine(slug, base, outlines);

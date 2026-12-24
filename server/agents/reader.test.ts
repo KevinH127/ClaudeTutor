@@ -111,8 +111,8 @@ test("the reader's progress can be followed, and it won't run twice at once", as
   const wait = new Promise<void>((r) => (release = r));
   runner.replies = [{ ...outline, wait }, { ...outline, wait }, plan(lesson("a.pdf"), lesson("b.pdf"))];
   const running = reader.buildDraft(slug);
-  await expect.poll(() => draft().state).toBe("reading");
-  expect(draft().message).toContain("0 of 2");
+  expect(draft().state).toBe("reading");
+  await expect.poll(() => draft().message).toContain("0 of 2");
   await expect(reader.buildDraft(slug)).rejects.toThrow(/already/);
   release();
   await running;
