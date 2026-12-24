@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, expect, test } from "vitest";
+import type { PlanInput } from "../shared/types.ts";
 import { createApp } from "./app.ts";
 import { CourseStore } from "./course/store.ts";
 import { loadSettings } from "./settings.ts";
@@ -125,4 +126,97 @@ test("files that aren't photos, and unsafe names, are refused", async () => {
   expect((await request(app).get(`${photosUrl()}/..%2f..%2fcourse.md`)).status).toBe(404);
   expect((await request(app).post(turnUrl()).send({ text: "", images: ["../x.jpg"] })).status).toBe(400);
   expect((await request(app).post(turnUrl()).send({ text: "", images: [] })).status).toBe(400);
+});
+
+const filesUrl = (kind: string, replace = 0) => `/api/courses/${slug}/files?kind=${kind}&replace=${replace}`;
+const pdf = (text = "x") => makePdf([[text]]);
+
+test("creates a course", async () => {
+  const res = await request(app).post("/api/courses").send({ name: "Biology" });
+  expect(res.body).toEqual({ slug: "biology" });
+  expect((await request(app).post("/api/courses").send({ name: " " })).status).toBe(400);
+});
+
+test("uploads slides, keeping readable names safe", async () => {
+  const res = await request(app).post(filesUrl("slides")).attach("file", pdf(), "Leçon 1: intro?.pdf");
+  expect(res.body).toEqual({ file: "slides/Leçon 1_ intro_.pdf" });
+  const view = (await request(app).get(`/api/courses/${slug}`)).body;
+  expect(view.materials.slides).toContain("slides/Leçon 1_ intro_.pdf");
+  expect(view.materials.syllabus).toBe(false);
+});
+
+test("files that aren't readable PDFs are refused by name", async () => {
+  for (const [data, name] of [["hi", "notes.pdf"], ["%PDF-1.4\nbroken", "broken.pdf"], ["PK", "deck.pptx"]] as const) {
+    const res = await request(app).post(filesUrl("slides")).attach("file", Buffer.from(data), name);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain(name);
+  }
+});
+
+test("a file with the same name is replaced only when asked, and progress is unchanged", async () => {
+  store.writeProgress(slug, { ...store.readProgress(slug), currentLessonId: "l1" });
+  const path = join(store.dir(slug), "materials/slides/lecture1.pdf");
+  const before = readFileSync(path);
+  const res = await request(app).post(filesUrl("slides")).attach("file", pdf("new"), "lecture1.pdf");
+  expect(res.status).toBe(409);
+  expect(readFileSync(path)).toEqual(before);
+  expect((await request(app).post(filesUrl("slides", 1)).attach("file", pdf("new"), "lecture1.pdf")).status).toBe(200);
+  expect(readFileSync(path)).toEqual(pdf("new"));
+  expect(store.readProgress(slug).currentLessonId).toBe("l1");
+});
+
+test("the syllabus can be uploaded or pasted, and the reader needs one", async () => {
+  const draftUrl = `/api/courses/${slug}/draft`;
+  const none = await request(app).post(draftUrl);
+  expect(none.status).toBe(400);
+  expect(none.body.error).toContain("syllabus");
+  expect((await request(app).put(`/api/courses/${slug}/syllabus`).send({ text: " " })).status).toBe(400);
+  expect((await request(app).put(`/api/courses/${slug}/syllabus`).send({ text: "Week 1" })).status).toBe(200);
+  expect(store.materials(slug).syllabus).toBe(true);
+  const other = store.create("B");
+  await request(app).post(`/api/courses/${other}/files?kind=syllabus`).attach("file", pdf(), "anything.pdf");
+  expect(store.materials(other).syllabus).toBe(true);
+});
+
+test("a draft can be edited, approved, and keeps progress", async () => {
+  const draftUrl = `/api/courses/${slug}/draft`;
+  for (const f of ["lecture2.pdf", "lecture2b.pdf"]) writeFileSync(join(store.dir(slug), "materials/slides", f), pdf());
+  const plan = samplePlan();
+  plan.lessons[0]!.textbook = [];
+  store.writeProgress(slug, { ...store.readProgress(slug), concepts: { c1: { status: "taught", date: null } } });
+  store.writeDraft(slug, { state: "ready", message: "", plan });
+
+  const edited: PlanInput = structuredClone(plan);
+  edited.lessons[0]!.concepts.push({ id: null, title: "New", goal: "g" });
+  const put = await request(app).put(draftUrl).send(edited);
+  expect(put.body.lessons[0].concepts[2]).toEqual({ id: "c4", title: "New", goal: "g" });
+
+  const broken = structuredClone(put.body);
+  broken.lessons[1].concepts = [];
+  await request(app).put(draftUrl).send(broken);
+  const refused = await request(app).post(`${draftUrl}/approve`);
+  expect(refused.status).toBe(400);
+  expect(refused.body.error).toContain("Lesson 2 has no concepts");
+
+  await request(app).put(draftUrl).send(put.body);
+  expect((await request(app).post(`${draftUrl}/approve`)).status).toBe(200);
+  expect(store.readPlan(slug)).toEqual(put.body);
+  expect(store.readDraft(slug)).toBeNull();
+  expect(store.readProgress(slug).concepts.c1!.status).toBe("taught");
+  expect((await request(app).post(`${draftUrl}/approve`)).status).toBe(400);
+});
+
+test("changes to an existing plan can be discarded, but a first draft can't", async () => {
+  store.writeDraft(slug, { state: "ready", message: "", plan: samplePlan() });
+  expect((await request(app).delete(`/api/courses/${slug}/draft`)).status).toBe(200);
+  expect(store.readDraft(slug)).toBeNull();
+  const fresh = store.create("New");
+  expect((await request(app).delete(`/api/courses/${fresh}/draft`)).status).toBe(400);
+});
+
+test("starting the reader returns at once", async () => {
+  store.writeSyllabus(slug, "Week 1");
+  runner.replies = [{ fail: { ok: false, reason: "limit", message: "x" } }, { fail: { ok: false, reason: "limit", message: "x" } }];
+  expect((await request(app).post(`/api/courses/${slug}/draft`)).status).toBe(202);
+  await expect.poll(() => store.readDraft(slug)?.state).toBe("failed");
 });

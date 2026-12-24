@@ -1,15 +1,17 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import multer from "multer";
 import { z } from "zod";
-import type { ChatView, CourseView, Status, TurnEvent } from "../shared/types.ts";
+import type { ChatView, CourseView, FileKind, Status, TurnEvent } from "../shared/types.ts";
+import { Reader } from "./agents/reader.ts";
 import type { AgentRunner } from "./agents/runner.ts";
 import { CourseFileError } from "./course/markdown.ts";
-import { unassignedSlides } from "./course/plan.ts";
+import { coursePages, pageCount } from "./course/pdf.ts";
+import { assignIds, planInputSchema, planProblems, unassignedSlides } from "./course/plan.ts";
 import { NotFoundError, type CourseStore } from "./course/store.ts";
-import { continueLessonId } from "./lesson/machine.ts";
+import { continueLessonId, reconcile } from "./lesson/machine.ts";
 import { BusyError, LessonService } from "./lesson/service.ts";
 import { savePhoto } from "./lesson/photos.ts";
 import type { Settings } from "./settings.ts";
@@ -21,7 +23,22 @@ export type AppDeps = {
   status: () => Promise<Status>;
 };
 
-const upload = multer({ dest: join(tmpdir(), "claude-tutor-uploads"), limits: { fileSize: 40 * 1024 * 1024 } });
+class BadRequest extends Error {}
+
+const uploads = join(tmpdir(), "claude-tutor-uploads");
+const uploadPdf = multer({ dest: uploads, limits: { fileSize: 500 * 1024 * 1024 }, defParamCharset: "utf8" });
+
+/** Where an uploaded file goes, keeping its name readable but safe. */
+function materialName(kind: FileKind, original: string): string {
+  if (kind === "syllabus") return "syllabus.pdf";
+  const name = basename(original)
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{N} ._()&+,-]/gu, "_")
+    .replace(/^\.+/, "_");
+  return `${kind}/${name}`;
+}
+
+const upload = multer({ dest: uploads, defParamCharset: "utf8", limits: { fileSize: 40 * 1024 * 1024 } });
 
 const turnInput = z.union([
   z
@@ -33,6 +50,7 @@ const turnInput = z.union([
 export function createApp({ store, runner, settings, status }: AppDeps): express.Express {
   const app = express();
   const lessons = new LessonService(store, runner, settings);
+  const reader = new Reader(store, runner, settings);
   app.use(localOnly);
   app.use(express.json({ limit: "2mb" }));
 
@@ -44,14 +62,105 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
     res.json(store.list());
   });
 
+  app.post("/api/courses", (req, res) => {
+    const name = z.string().trim().min(1).max(200).safeParse(req.body?.name);
+    if (!name.success) throw new BadRequest("The course needs a name.");
+    res.json({ slug: store.create(name.data) });
+  });
+
+  app.post("/api/courses/:slug/files", uploadPdf.single("file"), async (req, res) => {
+    const slug = req.params.slug as string;
+    if (!req.file) throw new BadRequest("Choose a file first.");
+    const { path, originalname } = req.file;
+    try {
+      const kind = z.enum(["syllabus", "slides", "textbook"]).safeParse(req.query.kind);
+      if (!kind.success) throw new BadRequest("Say what kind of file this is.");
+      if (!originalname.toLowerCase().endsWith(".pdf"))
+        throw new BadRequest(`${originalname} isn't a PDF. Export it as a PDF first.`);
+      await pageCount(path).catch(() => {
+        throw new BadRequest(`${originalname} couldn't be opened. It may be damaged or need a password.`);
+      });
+      const file = materialName(kind.data, originalname);
+      const target = store.materialPath(slug, file);
+      if (existsSync(target) && req.query.replace !== "1") {
+        res.status(409).json({ error: `${basename(file)} is already in this course.` });
+        return;
+      }
+      copyFileSync(path, `${target}.tmp`);
+      renameSync(`${target}.tmp`, target);
+      res.json({ file });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
+  app.put("/api/courses/:slug/syllabus", (req, res) => {
+    const text = z.string().trim().min(1).safeParse(req.body?.text);
+    if (!text.success) throw new BadRequest("Paste the syllabus first.");
+    store.writeSyllabus(req.params.slug, text.data);
+    res.json({});
+  });
+
+  app.post("/api/courses/:slug/draft", (req, res, next) => {
+    const { slug } = req.params;
+    if (!store.materials(slug).syllabus) throw new BadRequest("Add the syllabus first.");
+    let answered = false;
+    // Only a refusal to start arrives here. Problems while reading are saved in the draft.
+    reader.buildDraft(slug).catch((e) => {
+      if (!answered) next(e);
+      else console.error(e);
+    });
+    setImmediate(() => {
+      if (res.headersSent) return;
+      answered = true;
+      res.status(202).json({});
+    });
+  });
+
+  const readyDraft = (slug: string) => {
+    const draft = store.readDraft(slug);
+    if (draft?.state !== "ready") throw new BadRequest("There is no plan to review.");
+    return draft;
+  };
+
+  app.put("/api/courses/:slug/draft", (req, res) => {
+    const { slug } = req.params;
+    const draft = readyDraft(slug);
+    const input = planInputSchema.safeParse(req.body);
+    if (!input.success) throw new BadRequest(z.prettifyError(input.error));
+    const plan = assignIds(input.data, [draft.plan, store.readPlan(slug)], store.readProgress(slug));
+    store.writeDraft(slug, { ...draft, plan });
+    res.json(plan);
+  });
+
+  app.post("/api/courses/:slug/draft/approve", async (req, res) => {
+    const { slug } = req.params;
+    readyDraft(slug);
+    const pages = await coursePages(store, slug);
+    const { plan } = readyDraft(slug);
+    const problems = planProblems(plan, pages);
+    if (problems.length) throw new BadRequest(problems.join("\n"));
+    const progress = reconcile(plan, store.readProgress(slug));
+    store.writePlan(slug, plan);
+    store.writeProgress(slug, progress);
+    store.writeDraft(slug, null);
+    res.json({});
+  });
+
+  app.delete("/api/courses/:slug/draft", (req, res) => {
+    const { slug } = req.params;
+    if (!store.readPlan(slug)) throw new BadRequest("This course doesn't have an approved plan to go back to.");
+    if (store.readDraft(slug)?.state === "reading") throw new BusyError("Your files are still being read.");
+    store.writeDraft(slug, null);
+    res.json({});
+  });
+
   app.get("/api/courses/:slug", (req, res) => {
     const { slug } = req.params;
     const plan = store.readPlan(slug);
     const draft = store.readDraft(slug);
     const progress = store.readProgress(slug);
-    const slides = readdirSync(join(store.dir(slug), "materials/slides"))
-      .filter((f) => f.endsWith(".pdf"))
-      .map((f) => `slides/${f}`);
+    const materials = store.materials(slug);
     const shown = draft?.state === "ready" ? draft.plan : plan;
     const view: CourseView = {
       slug,
@@ -59,7 +168,8 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
       plan,
       progress,
       draft,
-      unassignedSlides: shown ? unassignedSlides(shown, slides) : slides,
+      materials,
+      unassignedSlides: shown ? unassignedSlides(shown, materials.slides) : materials.slides,
       continueLessonId: plan ? continueLessonId(plan, progress) : null,
     };
     res.json(view);
@@ -67,7 +177,7 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
 
   app.get("/api/courses/:slug/materials/*path", (req, res, next) => {
     const path = (req.params.path as unknown as string[]).join("/");
-    if (!path.endsWith(".pdf")) throw new NotFoundError("Only PDFs can be opened.");
+    if (!path.toLowerCase().endsWith(".pdf")) throw new NotFoundError("Only PDFs can be opened.");
     res.sendFile(path, { root: join(store.dir(req.params.slug), "materials") }, (e) => {
       if (e && !res.headersSent) next(new NotFoundError("That file isn't in this course."));
     });
@@ -121,7 +231,7 @@ export function createApp({ store, runner, settings, status }: AppDeps): express
 
   const onError: ErrorRequestHandler = (e, _req, res, _next) => {
     const code =
-      e instanceof NotFoundError ? 404 : e instanceof multer.MulterError ? 400 : e instanceof BusyError ? 409 : e instanceof CourseFileError ? 422 : (e.status ?? 500);
+      e instanceof NotFoundError ? 404 : e instanceof multer.MulterError || e instanceof BadRequest ? 400 : e instanceof BusyError ? 409 : e instanceof CourseFileError ? 422 : (e.status ?? 500);
     if (code === 500) console.error(e);
     if (res.headersSent) res.end();
     else res.status(code).json({ error: e.message });

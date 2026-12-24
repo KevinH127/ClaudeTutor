@@ -11,8 +11,8 @@ import { applyEvent } from "./machine.ts";
 type Message = { text: string; images: string[] };
 
 export class BusyError extends Error {
-  constructor() {
-    super("Claude is still replying in this lesson.");
+  constructor(message = "Claude is still replying in this lesson.") {
+    super(message);
   }
 }
 

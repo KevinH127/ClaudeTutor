@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { ChatMessage, Draft, Plan, Progress } from "../../shared/types.ts";
+import type { ChatMessage, Draft, Materials, Plan, Progress } from "../../shared/types.ts";
 import { CourseFileError, parsePlan, parseProgress, renderPlan, renderProgress } from "./markdown.ts";
 
 export class NotFoundError extends Error {}
@@ -66,6 +66,33 @@ export class CourseStore {
     const path = join(this.root, slug);
     if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(path)) throw new NotFoundError(`There is no course called ${slug}.`);
     return path;
+  }
+
+  /** The course's files. Slides and textbooks are paths like slides/lecture1.pdf. */
+  materials(slug: string): Materials {
+    const pdfs = (folder: string) =>
+      readdirSync(join(this.dir(slug), "materials", folder))
+        .filter((f) => f.toLowerCase().endsWith(".pdf") && !f.startsWith("."))
+        .sort(new Intl.Collator("en", { numeric: true }).compare)
+        .map((f) => `${folder}/${f}`);
+    const { text, pdf } = this.syllabus(slug);
+    return { syllabus: text !== null || pdf !== null, slides: pdfs("slides"), textbook: pdfs("textbook") };
+  }
+
+  materialPath(slug: string, file: string): string {
+    return join(this.dir(slug), "materials", file);
+  }
+
+  /** The syllabus can be pasted text, a PDF, or both. */
+  syllabus(slug: string): { text: string | null; pdf: string | null } {
+    return {
+      text: this.read(slug, "materials/syllabus.md"),
+      pdf: existsSync(this.materialPath(slug, "syllabus.pdf")) ? "syllabus.pdf" : null,
+    };
+  }
+
+  writeSyllabus(slug: string, text: string): void {
+    writeFileSafely(this.materialPath(slug, "syllabus.md"), text);
   }
 
   readPlan(slug: string): Plan | null {

@@ -8,7 +8,7 @@ import { Sidebar } from "./Sidebar.tsx";
 
 afterEach(cleanup);
 const view: CourseView = {
-  slug: "la", name: "Linear Algebra", plan: samplePlan(), draft: null, unassignedSlides: [], continueLessonId: "l1",
+  slug: "la", name: "Linear Algebra", plan: samplePlan(), draft: null, materials: { syllabus: true, slides: [], textbook: [] }, unassignedSlides: [], continueLessonId: "l1",
   progress: {
     ...emptyProgress(),
     currentLessonId: "l1",

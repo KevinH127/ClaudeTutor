@@ -68,9 +68,17 @@ export type CourseView = {
   plan: Plan | null;
   progress: Progress;
   draft: Draft | null;
+  materials: Materials;
   unassignedSlides: string[];
   continueLessonId: string | null;
 };
 export type Status = { login: string; poppler: boolean };
 /** `running` is true while a reply is still being written. */
 export type ChatView = { messages: ChatMessage[]; running: boolean };
+
+/** A plan being written or edited. New lessons and concepts have no ID yet. */
+export type ConceptInput = Omit<Concept, "id"> & { id: string | null };
+export type LessonInput = Omit<Lesson, "id" | "concepts"> & { id: string | null; concepts: ConceptInput[] };
+export type PlanInput = Omit<Plan, "lessons"> & { lessons: LessonInput[] };
+export type FileKind = "syllabus" | "slides" | "textbook";
+export type Materials = { syllabus: boolean; slides: string[]; textbook: string[] };
