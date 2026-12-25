@@ -377,6 +377,16 @@ test("an approved plan can be opened for editing, then changed by asking", async
   const now = store.readDraft(slug)!;
   await request(app).put(`${url}?rev=${now.rev}`).send(now.undo);
   expect(store.readDraft(slug)!.plan).toEqual(bare());
+
+  // Claude remembers the edit until it is discarded or approved.
+  const talk = [{ request: "Reverse it", reply: "Reversed." }];
+  expect(store.readDraft(slug)!.talk).toEqual(talk);
+  for (const end of [() => request(app).delete(url), () => request(app).post(`${url}/approve`)]) {
+    store.writeDraft(slug, { state: "ready", message: "", plan: bare(), talk });
+    expect((await end()).status).toBe(200);
+    await request(app).post(`${url}/edit`);
+    expect(store.readDraft(slug)!.talk).toBeUndefined();
+  }
 });
 
 test("a course without an approved plan can't be opened for editing", async () => {

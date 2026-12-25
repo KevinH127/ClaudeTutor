@@ -23,6 +23,22 @@ const jsonSchema = (s: z.ZodType) => z.toJSONSchema(s, { target: "draft-7" }) as
 
 const AT_ONCE = 3;
 
+/** What happened earlier in this edit: the conversation, and anything taken out of the plan since. */
+function soFar(plan: Plan, talk: NonNullable<Draft["talk"]>, before: (Plan | null | undefined)[]): string {
+  const kept = new Set(plan.lessons.flatMap((l) => l.concepts.map((c) => c.id)));
+  const removed = before.flatMap((p) => p?.lessons ?? []).flatMap((l) => {
+    const concepts = l.concepts.filter((c) => !kept.has(c.id));
+    for (const c of concepts) kept.add(c.id);
+    return concepts.length ? [{ id: l.id, title: l.title, slides: l.slides, textbook: l.textbook, concepts }] : [];
+  });
+  const parts = [
+    talk.length &&
+      `Earlier in this edit (the student may have undone or changed things since, so the plan above is how it is now):\n${talk.map((t) => `Student: ${t.request}\nYou: ${t.reply}`).join("\n\n")}`,
+    removed.length && `Removed in this edit, in case the student wants it back:\n${JSON.stringify(removed)}`,
+  ];
+  return parts.filter(Boolean).map((p) => `${p}\n\n`).join("");
+}
+
 /** Stops the whole read, with a message for the user. */
 class ReadError extends Error {}
 
@@ -58,7 +74,7 @@ export class Reader {
     const base = old && old.plan.lessons.length ? old.plan : current;
     const empty = old?.plan ?? current!;
     const save = (state: Draft["state"], message: string, plan: Plan = base ?? empty) =>
-      store.writeDraft(slug, { state, message, plan });
+      store.writeDraft(slug, { state, message, plan, ...(old?.talk ? { talk: old.talk } : {}) });
     this.running.add(slug);
     try {
       // Saved before anything slow, so the app shows that reading has started.
@@ -83,18 +99,21 @@ export class Reader {
   async revisePlan(slug: string, request: string): Promise<void> {
     if (this.running.has(slug)) throw new BusyError("Claude is already working on this plan.");
     const { store } = this;
-    const { plan: old } = store.readDraft(slug)!;
+    const { plan: old, talk = [], undo } = store.readDraft(slug)!;
     this.running.add(slug);
     try {
-      store.writeDraft(slug, { state: "reading", message: "Changing the plan", plan: old, request });
+      store.writeDraft(slug, { state: "reading", message: "Changing the plan", plan: old, talk, request });
       const prompt = await this.describe(slug, "Change the course plan the way the student asks.", old, this.savedOutlines(slug));
-      const { plan, answer } = await this.askForPlan(slug, `${prompt}\n\nThe student asks:\n${request}`, old, changeSchema);
+      const { plan, answer } = await this.askForPlan(slug, `${prompt}\n\n${soFar(old, talk, [store.readPlan(slug), undo])}The student asks:\n${request}`, old, changeSchema);
       const changed = JSON.stringify(plan) !== JSON.stringify(old);
-      store.writeDraft(slug, { state: "ready", message: "", plan, note: String(answer.summary), ...(changed ? { undo: old } : {}) });
+      const note = String(answer.summary);
+      store.writeDraft(slug, {
+        state: "ready", message: "", plan, note, talk: [...talk, { request, reply: note }], ...(changed ? { undo: old } : {}),
+      });
     } catch (e) {
       if (!(e instanceof ReadError)) console.error(e);
       const message = e instanceof ReadError ? e.message : failMessage("other", (e as Error).message);
-      store.writeDraft(slug, { state: "ready", message: `The plan wasn't changed. ${message}`, plan: old, request });
+      store.writeDraft(slug, { state: "ready", message: `The plan wasn't changed. ${message}`, plan: old, talk, request });
     } finally {
       this.running.delete(slug);
     }

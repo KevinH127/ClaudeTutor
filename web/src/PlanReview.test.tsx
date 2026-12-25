@@ -162,3 +162,19 @@ test("opening an approved plan to edit starts a draft only once something change
   expect(again.onEdited).toHaveBeenCalled();
   expect(api.approveDraft).toHaveBeenCalledWith("la", "new+");
 });
+
+test("the conversation of this edit is shown, the latest part open", async () => {
+  show({ draft: { state: "ready", message: "", plan: samplePlan(), rev: "r", note: "Split lesson 2.",
+    talk: [{ request: "Split it", reply: "Which lesson?" }, { request: "The second one", reply: "Split lesson 2." }] } });
+  expect(screen.getByRole("status")).toHaveTextContent("The second one");
+  expect(screen.getByRole("status")).toHaveTextContent("Split lesson 2.");
+  expect(screen.getByRole("status")).not.toHaveTextContent("Which lesson?");
+  const earlier = screen.getByText("Earlier in this edit (1)").closest("details")!;
+  expect(earlier).toHaveTextContent("Split it");
+  expect(earlier).toHaveTextContent("Which lesson?");
+});
+
+test("one request has nothing earlier to show", () => {
+  show({ draft: { state: "ready", message: "", plan: samplePlan(), rev: "r", note: "Done.", talk: [{ request: "Split it", reply: "Done." }] } });
+  expect(screen.queryByText(/Earlier in this edit/)).toBeNull();
+});

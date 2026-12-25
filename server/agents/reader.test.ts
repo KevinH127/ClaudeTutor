@@ -189,3 +189,50 @@ test("an answer that changes nothing has nothing to undo", async () => {
   expect(draft().note).toBe("Which lesson do you mean?");
   expect(draft().undo).toBeUndefined();
 });
+
+const prompt = () => runner.requests.at(-1)!.prompt;
+const same = (summary: string): Reply => ({ structured: { ...draft().plan, summary } });
+
+test("a follow-up is asked together with the earlier requests and answers", async () => {
+  await ready();
+  runner.replies = [same("Which lesson do you mean, a or b?")];
+  await reader.revisePlan(slug, "Split it");
+  expect(prompt()).not.toContain("Earlier in this edit");
+  runner.replies = [same("Done.")];
+  await reader.revisePlan(slug, "The second one");
+  expect(prompt()).toContain("Split it");
+  expect(prompt()).toContain("Which lesson do you mean, a or b?");
+  expect(prompt().indexOf("Split it")).toBeLessThan(prompt().indexOf("The second one"));
+  expect(draft().talk).toEqual([
+    { request: "Split it", reply: "Which lesson do you mean, a or b?" },
+    { request: "The second one", reply: "Done." },
+  ]);
+});
+
+test("a failed request, a closed app and reading files again all keep the conversation", async () => {
+  await ready();
+  const talk = [{ request: "Split it", reply: "Which one?" }];
+  store.writeDraft(slug, { ...draft(), talk });
+  runner.replies = [{ fail: { ok: false, reason: "limit", message: "x" } }];
+  await reader.revisePlan(slug, "The second one");
+  expect(draft().talk).toEqual(talk);
+  store.writeDraft(slug, { ...draft(), state: "reading", request: "The second one" });
+  reader = new Reader(store, runner, settings);
+  expect(draft().talk).toEqual(talk);
+  runner.replies = [plan(lesson("a.pdf", "l1"), lesson("b.pdf", "l2"))];
+  await reader.buildDraft(slug);
+  expect(draft()).toMatchObject({ state: "ready", talk });
+});
+
+test("what was removed in this edit can be put back with its ID", async () => {
+  await ready();
+  const approved = draft().plan;
+  store.writePlan(slug, approved);
+  store.writeDraft(slug, { ...draft(), plan: { ...approved, lessons: [approved.lessons[0]!] } });
+  runner.replies = [same("ok")];
+  await reader.revisePlan(slug, "Put it back");
+  const removed = prompt().split("Removed in this edit")[1]!;
+  expect(removed).toContain('"id":"l2"');
+  expect(removed).toContain("Idea in b.pdf");
+  expect(removed).not.toContain("Idea in a.pdf");
+});

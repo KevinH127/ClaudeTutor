@@ -60,6 +60,8 @@ export type Draft = {
   rev: string;
   /** A change the student asked Claude to make, until it has been made. */
   request?: string;
+  /** What was asked and answered in this edit. It ends with the draft, when the plan is approved or discarded. */
+  talk?: { request: string; reply: string }[];
   /** What Claude says about the last change it made. */
   note?: string;
   /** The plan before that change. */

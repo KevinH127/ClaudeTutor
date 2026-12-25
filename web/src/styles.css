@@ -165,6 +165,11 @@ header { display: flex; align-items: center; gap: 12px; padding: 8px 20px 8px 12
 .ask-plan button { white-space: nowrap; }
 .note { display: flex; align-items: center; gap: 16px; border: 1px solid var(--line); border-left: 4px solid var(--good); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; background: var(--card); }
 .note p { flex: 1; margin: 0; }
+.note .asked { display: block; max-height: 6em; overflow-y: auto; margin-bottom: 6px; color: var(--muted); white-space: pre-line; }
+.ask-plan details { margin-top: 10px; font-size: 14px; }
+.ask-plan summary { cursor: pointer; }
+.ask-plan details div { border-top: 1px solid var(--mine-line); margin-top: 8px; padding-top: 8px; }
+.ask-plan details p { margin: 0 0 6px; white-space: pre-line; }
 .note button { white-space: nowrap; font-size: 14px; }
 .files em { color: var(--warn); font-style: normal; }
 .files button, .row-buttons button, .source button { padding: 1px 8px; font-size: 13px; }

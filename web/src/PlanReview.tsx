@@ -133,6 +133,10 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles, onEdited }
       </div>
     );
 
+  // The last request is shown with the reply it got.
+  const talk = draft.talk ?? [];
+  const last = draft.note && !undone ? talk.at(-1) : undefined;
+  const earlier = last ? talk.slice(0, -1) : talk;
   const oldLessons = new Set(current?.lessons.map((l) => l.id));
   const oldConcepts = new Set(current?.lessons.flatMap((l) => l.concepts.map((c) => c.id)));
   const badge = (isOld: boolean) => current && !isOld && <span className="new">New</span>;
@@ -189,11 +193,33 @@ export function PlanReview({ view, onApproved, onChanged, onAddFiles, onEdited }
             Ask Claude
           </button>
         </div>
-        <p className="hint">Or edit anything below yourself.</p>
+        <p className="hint">
+          Or edit anything below yourself. Claude remembers what you ask here until you approve or discard the plan.
+        </p>
+        {earlier.length > 0 && (
+          <details>
+            <summary>Earlier in this edit ({earlier.length})</summary>
+            {earlier.map((t, i) => (
+              <div key={i}>
+                <p>
+                  <strong>You:</strong> {t.request}
+                </p>
+                <p>
+                  <strong>Claude:</strong> {t.reply}
+                </p>
+              </div>
+            ))}
+          </details>
+        )}
       </section>
       {draft.note && !undone && (
         <div className="note" role="status">
           <p>
+            {last && (
+              <span className="asked">
+                <strong>You:</strong> {last.request}
+              </span>
+            )}
             <strong>Claude:</strong> <span>{draft.note}</span>
           </p>
           {draft.undo && (
